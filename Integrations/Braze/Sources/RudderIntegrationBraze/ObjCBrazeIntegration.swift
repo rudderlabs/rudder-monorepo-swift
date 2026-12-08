@@ -43,9 +43,9 @@ public class ObjCBrazeIntegration: NSObject, ObjCIntegrationPlugin, ObjCStandard
         set { brazeIntegration.key = newValue }
     }
 
-    // MARK: - Private Properties
+    // MARK: - Internal Properties
 
-    private let brazeIntegration: BrazeIntegration
+    let brazeIntegration: BrazeIntegration
 
     // MARK: - Initializers
 
@@ -69,6 +69,32 @@ public class ObjCBrazeIntegration: NSObject, ObjCIntegrationPlugin, ObjCStandard
     public init(braze: Braze) {
         self.brazeIntegration = BrazeIntegration(braze: braze)
         super.init()
+    }
+
+    /** Wraps the given integration, for example one with a test adapter. */
+    init(brazeIntegration: BrazeIntegration) {
+        self.brazeIntegration = brazeIntegration
+        super.init()
+    }
+
+    // MARK: - ObjCPlugin Methods
+
+    /**
+     Gives the analytics client to the wrapped integration.
+
+     - Parameter analytics: The Objective-C analytics client.
+     */
+    @objc
+    public func setup(_ analytics: ObjCAnalytics) {
+        brazeIntegration.analytics = analytics.analytics
+    }
+
+    /**
+     Tears down the wrapped integration.
+     */
+    @objc
+    public func teardown() {
+        brazeIntegration.teardown()
     }
 
     // MARK: - ObjCIntegrationPlugin Methods

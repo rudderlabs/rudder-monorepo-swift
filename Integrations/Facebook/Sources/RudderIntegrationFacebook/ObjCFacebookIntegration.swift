@@ -65,6 +65,26 @@ public class ObjCFacebookIntegration: NSObject, ObjCIntegrationPlugin, ObjCStand
         super.init()
     }
 
+    // MARK: - ObjCPlugin Methods
+
+    /**
+     Gives the analytics client to the wrapped integration.
+
+     - Parameter analytics: The Objective-C analytics client.
+     */
+    @objc
+    public func setup(_ analytics: ObjCAnalytics) {
+        facebookIntegration.analytics = analytics.analytics
+    }
+
+    /**
+     Tears down the wrapped integration.
+     */
+    @objc
+    public func teardown() {
+        facebookIntegration.teardown()
+    }
+
     // MARK: - ObjCIntegrationPlugin Methods
 
     /**

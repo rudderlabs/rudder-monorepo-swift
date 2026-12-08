@@ -44,9 +44,9 @@ public class ObjCFirebaseIntegration: NSObject, ObjCIntegrationPlugin, ObjCStand
         set { firebaseIntegration.key = newValue }
     }
 
-    // MARK: - Private Properties
+    // MARK: - Internal Properties
 
-    private let firebaseIntegration: FirebaseIntegration
+    let firebaseIntegration: FirebaseIntegration
 
     // MARK: - Initializers
 
@@ -59,6 +59,32 @@ public class ObjCFirebaseIntegration: NSObject, ObjCIntegrationPlugin, ObjCStand
     public override init() {
         self.firebaseIntegration = FirebaseIntegration()
         super.init()
+    }
+
+    /** Wraps the given integration, for example one with test adapters. */
+    init(firebaseIntegration: FirebaseIntegration) {
+        self.firebaseIntegration = firebaseIntegration
+        super.init()
+    }
+
+    // MARK: - ObjCPlugin Methods
+
+    /**
+     Gives the analytics client to the wrapped integration.
+
+     - Parameter analytics: The Objective-C analytics client.
+     */
+    @objc
+    public func setup(_ analytics: ObjCAnalytics) {
+        firebaseIntegration.analytics = analytics.analytics
+    }
+
+    /**
+     Tears down the wrapped integration.
+     */
+    @objc
+    public func teardown() {
+        firebaseIntegration.teardown()
     }
 
     // MARK: - ObjCIntegrationPlugin Methods

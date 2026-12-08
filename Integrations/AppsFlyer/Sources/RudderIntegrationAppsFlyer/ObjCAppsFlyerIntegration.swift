@@ -42,9 +42,9 @@ public class ObjCAppsFlyerIntegration: NSObject, ObjCIntegrationPlugin, ObjCStan
         set { appsFlyerIntegration.key = newValue }
     }
 
-    // MARK: - Private Properties
+    // MARK: - Internal Properties
 
-    private let appsFlyerIntegration: AppsFlyerIntegration
+    let appsFlyerIntegration: AppsFlyerIntegration
 
     // MARK: - Initializers
 
@@ -57,6 +57,32 @@ public class ObjCAppsFlyerIntegration: NSObject, ObjCIntegrationPlugin, ObjCStan
     public override init() {
         self.appsFlyerIntegration = AppsFlyerIntegration()
         super.init()
+    }
+
+    /** Wraps the given integration, for example one with a test adapter. */
+    init(appsFlyerIntegration: AppsFlyerIntegration) {
+        self.appsFlyerIntegration = appsFlyerIntegration
+        super.init()
+    }
+
+    // MARK: - ObjCPlugin Methods
+
+    /**
+     Gives the analytics client to the wrapped integration.
+
+     - Parameter analytics: The Objective-C analytics client.
+     */
+    @objc
+    public func setup(_ analytics: ObjCAnalytics) {
+        appsFlyerIntegration.analytics = analytics.analytics
+    }
+
+    /**
+     Tears down the wrapped integration.
+     */
+    @objc
+    public func teardown() {
+        appsFlyerIntegration.teardown()
     }
 
     // MARK: - ObjCIntegrationPlugin Methods

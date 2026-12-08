@@ -69,8 +69,8 @@ struct ObjCFacebookIntegrationTests {
         #expect(logger.debugMessages.contains { $0.contains("FacebookIntegration: User data and ID reset successfully") })
     }
 
-    @Test("given a wrapper torn down from client A, when reused before client B calls setup, then client A receives no logs")
-    func testTeardownClearsAnalyticsOnReuse() {
+    @Test("given a wrapper torn down from client A, when client B calls setup, then only client B receives logs")
+    func testSetupRebindsAnalyticsOnReuse() {
         let loggerA = DebugCapturingLogger()
         let analyticsA = makeAnalytics(logger: loggerA, logLevel: .debug)
         defer { analyticsA.shutdown() }
@@ -87,10 +87,6 @@ struct ObjCFacebookIntegrationTests {
         #expect(wrapper.createWithDestinationConfig(["limitedDataUse": true], error: &error) == true)
 
         plugin.teardown?()
-        #expect(wrapper.facebookIntegration.analytics == nil)
-
-        #expect(wrapper.updateWithDestinationConfig([:], error: &error) == true)
-        #expect(!loggerA.debugMessages.contains { $0.contains("FacebookIntegration: Empty destination config") })
 
         plugin.setup?(ObjCAnalytics(analytics: analyticsB))
         #expect(wrapper.updateWithDestinationConfig([:], error: &error) == true)

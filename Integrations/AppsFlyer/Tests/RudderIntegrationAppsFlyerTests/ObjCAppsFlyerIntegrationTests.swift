@@ -67,8 +67,8 @@ struct ObjCAppsFlyerIntegrationTests {
         #expect(logger.debugMessages.contains { $0.contains("AppsFlyer integration initialized") })
     }
 
-    @Test("given a wrapper torn down from client A, when reused before client B calls setup, then client A receives no logs")
-    func testTeardownClearsAnalyticsOnReuse() {
+    @Test("given a wrapper torn down from client A, when client B calls setup, then only client B receives logs")
+    func testSetupRebindsAnalyticsOnReuse() {
         let loggerA = DebugCapturingLogger()
         let analyticsA = makeAnalytics(logger: loggerA, logLevel: .debug)
         defer { analyticsA.shutdown() }
@@ -85,11 +85,6 @@ struct ObjCAppsFlyerIntegrationTests {
         #expect(wrapper.createWithDestinationConfig(["useRichEventName": false], error: &error) == true)
 
         plugin.teardown?()
-        #expect(wrapper.appsFlyerIntegration.analytics == nil)
-
-        // Simulates client B delivering an update before create/setup runs
-        #expect(wrapper.updateWithDestinationConfig([:], error: &error) == true)
-        #expect(!loggerA.debugMessages.contains { $0.contains("AppsFlyer integration configuration updated") })
 
         plugin.setup?(ObjCAnalytics(analytics: analyticsB))
         #expect(wrapper.updateWithDestinationConfig(["useRichEventName": true], error: &error) == true)

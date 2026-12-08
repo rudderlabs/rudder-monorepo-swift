@@ -76,8 +76,8 @@ struct ObjCBrazeIntegrationTests {
         #expect(logger.debugMessages.contains { $0.contains("Braze configuration updated") })
     }
 
-    @Test("given a wrapper torn down from client A, when reused before client B calls setup, then analytics and adapter logger are cleared")
-    func testTeardownClearsAnalyticsAndAdapterLogger() {
+    @Test("given a wrapper torn down from client A, when client B calls setup, then only client B receives logs")
+    func testSetupRebindsAnalyticsOnReuse() {
         let loggerA = DebugCapturingLogger()
         let analyticsA = makeAnalytics(logger: loggerA, logLevel: .debug)
         defer { analyticsA.shutdown() }
@@ -96,11 +96,6 @@ struct ObjCBrazeIntegrationTests {
         #expect(mockAdapter.logger != nil)
 
         plugin.teardown?()
-        #expect(wrapper.brazeIntegration.analytics == nil)
-        #expect(mockAdapter.logger == nil)
-
-        #expect(wrapper.updateWithDestinationConfig(BrazeTestData.configWithDedupDisabled, error: &error) == true)
-        #expect(!loggerA.debugMessages.contains { $0.contains("Braze configuration updated") })
 
         plugin.setup?(ObjCAnalytics(analytics: analyticsB))
         #expect(wrapper.updateWithDestinationConfig(BrazeTestData.validConfig, error: &error) == true)

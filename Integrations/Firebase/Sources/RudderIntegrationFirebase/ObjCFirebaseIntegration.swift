@@ -80,12 +80,11 @@ public class ObjCFirebaseIntegration: NSObject, ObjCIntegrationPlugin, ObjCStand
     }
 
     /**
-     Tears down the wrapped integration and clears its analytics reference.
+     Tears down the wrapped integration.
      */
     @objc
     public func teardown() {
         firebaseIntegration.teardown()
-        firebaseIntegration.analytics = nil
     }
 
     // MARK: - ObjCIntegrationPlugin Methods

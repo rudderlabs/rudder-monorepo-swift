@@ -90,12 +90,11 @@ public class ObjCBrazeIntegration: NSObject, ObjCIntegrationPlugin, ObjCStandard
     }
 
     /**
-     Tears down the wrapped integration and clears its analytics reference.
+     Tears down the wrapped integration.
      */
     @objc
     public func teardown() {
         brazeIntegration.teardown()
-        brazeIntegration.analytics = nil
     }
 
     // MARK: - ObjCIntegrationPlugin Methods

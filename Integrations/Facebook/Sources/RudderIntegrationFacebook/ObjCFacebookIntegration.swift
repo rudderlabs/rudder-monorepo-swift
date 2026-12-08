@@ -78,12 +78,11 @@ public class ObjCFacebookIntegration: NSObject, ObjCIntegrationPlugin, ObjCStand
     }
 
     /**
-     Tears down the wrapped integration and clears its analytics reference.
+     Tears down the wrapped integration.
      */
     @objc
     public func teardown() {
         facebookIntegration.teardown()
-        facebookIntegration.analytics = nil
     }
 
     // MARK: - ObjCIntegrationPlugin Methods

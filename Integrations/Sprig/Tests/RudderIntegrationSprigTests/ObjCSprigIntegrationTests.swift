@@ -54,8 +54,8 @@ struct ObjCSprigIntegrationTests {
         #expect(logger.verboseMessages.contains("SprigIntegration: sdk message"))
     }
 
-    @Test("given a wrapper with Sprig logging registered, when teardown is called through ObjCPlugin, then listener is unregistered and analytics is cleared")
-    func testTeardownUnregistersLoggingAndClearsAnalytics() {
+    @Test("given a wrapper with Sprig logging registered, when teardown is called through ObjCPlugin, then listener is unregistered")
+    func testTeardownUnregistersLogging() {
         let loggerA = CapturingLogger()
         let analyticsA = makeAnalytics(logger: loggerA, logLevel: .verbose)
         defer { analyticsA.shutdown() }
@@ -76,7 +76,6 @@ struct ObjCSprigIntegrationTests {
 
         plugin.teardown?()
         #expect(mockAdapter.unregisterLoggingListenerCalled == true)
-        #expect(wrapper.sprigIntegration.analytics == nil)
 
         // Even if an already-captured listener callback fires after teardown, client A must not receive logs
         registeredHandler?("late message")

@@ -78,12 +78,11 @@ public class ObjCAppsFlyerIntegration: NSObject, ObjCIntegrationPlugin, ObjCStan
     }
 
     /**
-     Tears down the wrapped integration and clears its analytics reference.
+     Tears down the wrapped integration.
      */
     @objc
     public func teardown() {
         appsFlyerIntegration.teardown()
-        appsFlyerIntegration.analytics = nil
     }
 
     // MARK: - ObjCIntegrationPlugin Methods

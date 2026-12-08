@@ -22,7 +22,8 @@ public class SprigIntegration: IntegrationPlugin, StandardIntegration {
         let token: UUID
         let logger: Logger
     }
-    private let loggingSubscriptionLock = NSLock()
+    private let lifecycleLock = NSLock()
+    private var lifecycleToken = UUID()
     private var loggingSubscription: LoggingSubscription?
     private var loggingListenerRegistered = false
 
@@ -100,9 +101,10 @@ public class SprigIntegration: IntegrationPlugin, StandardIntegration {
     }
 
     public func teardown() {
-        loggingSubscriptionLock.lock()
+        lifecycleLock.lock()
+        lifecycleToken = UUID()
         loggingSubscription = nil
-        loggingSubscriptionLock.unlock()
+        lifecycleLock.unlock()
         if loggingListenerRegistered {
             sprigAdapter.unregisterLoggingListener()
             loggingListenerRegistered = false
@@ -139,22 +141,30 @@ public class SprigIntegration: IntegrationPlugin, StandardIntegration {
             return
         }
 
+        let expectedLifecycleToken = currentLifecycleToken()
+        let trackLogger = logger
         SprigUtils.runOnMain { [weak self] in
             // The block holds the view controller, so its last release happens here, on the main thread, as UIKit needs.
             _ = pendingViewController
-            guard let self = self else { return }
+            guard let self = self, self.currentLifecycleToken() == expectedLifecycleToken else { return }
             // The app can clear the view controller, or leave the foreground, before this block runs.
             if let viewController = self.viewController, SprigUtils.isPresentable(viewController) {
                 self.sprigAdapter.trackAndPresent(eventName: eventName, properties: properties, from: viewController)
-                self.logger.debug(log: "SprigIntegration: trackAndPresent called for event '\(eventName)'")
+                trackLogger.debug(log: "SprigIntegration: trackAndPresent called for event '\(eventName)'")
             } else {
                 self.sprigAdapter.track(eventName: eventName, properties: properties)
-                self.logger.debug(log: "SprigIntegration: track called for event '\(eventName)'")
+                trackLogger.debug(log: "SprigIntegration: track called for event '\(eventName)'")
             }
         }
     }
 
     // MARK: - Helpers
+
+    private func currentLifecycleToken() -> UUID {
+        lifecycleLock.lock()
+        defer { lifecycleLock.unlock() }
+        return lifecycleToken
+    }
 
     /// Forwards Sprig SDK log messages to the Rudder logger.
     ///
@@ -167,15 +177,15 @@ public class SprigIntegration: IntegrationPlugin, StandardIntegration {
 
         let token = UUID()
         let subscription = LoggingSubscription(token: token, logger: logger)
-        loggingSubscriptionLock.lock()
+        lifecycleLock.lock()
         loggingSubscription = subscription
-        loggingSubscriptionLock.unlock()
+        lifecycleLock.unlock()
 
         sprigAdapter.registerLoggingListener { [weak self] message in
             guard let self else { return }
-            self.loggingSubscriptionLock.lock()
+            self.lifecycleLock.lock()
             let activeLogger = self.loggingSubscription?.token == token ? self.loggingSubscription?.logger : nil
-            self.loggingSubscriptionLock.unlock()
+            self.lifecycleLock.unlock()
             activeLogger?.verbose(log: "SprigIntegration: \(message)")
         }
         loggingListenerRegistered = true

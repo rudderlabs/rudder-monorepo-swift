@@ -5,6 +5,7 @@
 
 import Testing
 import Foundation
+import UIKit
 import RudderStackAnalytics
 @testable import RudderIntegrationSprig
 
@@ -136,6 +137,98 @@ struct ObjCSprigIntegrationTests {
 
         #expect(loggerA.verboseMessages.contains("SprigIntegration: in-flight A"))
         #expect(!loggerB.verboseMessages.contains("SprigIntegration: in-flight A"))
+    }
+
+    @Test("given a registered Sprig logging listener for client A, when analytics is replaced before the callback fires, then the callback still uses client A's bound logger")
+    func testRegisteredListenerUsesBoundLogger() throws {
+        let loggerA = CapturingLogger()
+        let analyticsA = makeAnalytics(logger: loggerA, logLevel: .verbose)
+        defer { analyticsA.shutdown() }
+
+        let loggerB = CapturingLogger()
+        let analyticsB = makeAnalytics(logger: loggerB, logLevel: .verbose)
+        defer { analyticsB.shutdown() }
+
+        let mockAdapter = MockSprigAdapter()
+        let wrapper = ObjCSprigIntegration(sprigIntegration: SprigIntegration(sprigAdapter: mockAdapter))
+        let plugin: ObjCPlugin = wrapper
+        plugin.setup?(ObjCAnalytics(analytics: analyticsA))
+
+        var error: NSError?
+        #expect(wrapper.createWithDestinationConfig(["environmentId": "test-env-123"], error: &error) == true)
+        let handlerA = try #require(mockAdapter.registerLoggingListenerCalls.first)
+
+        // Simulate analytics changing to client B without invalidating token first
+        wrapper.sprigIntegration.analytics = analyticsB
+        handlerA("bound message")
+
+        #expect(loggerA.verboseMessages.contains("SprigIntegration: bound message"))
+        #expect(!loggerB.verboseMessages.contains("SprigIntegration: bound message"))
+    }
+
+    @Test("given a background track queued on the main thread, when teardown and client B setup finish before the main queue drains, then client B neither tracks nor logs client A's event")
+    @MainActor
+    func testQueuedTrackInvalidatedByTeardownBeforeReuse() {
+        let loggerA = DebugCapturingSprigLogger()
+        let analyticsA = makeAnalytics(logger: loggerA, logLevel: .debug)
+        defer { analyticsA.shutdown() }
+
+        let loggerB = DebugCapturingSprigLogger()
+        let analyticsB = makeAnalytics(logger: loggerB, logLevel: .debug)
+        defer { analyticsB.shutdown() }
+
+        let mockAdapter = MockSprigAdapter()
+        let wrapper = ObjCSprigIntegration(sprigIntegration: SprigIntegration(sprigAdapter: mockAdapter))
+        let plugin: ObjCPlugin = wrapper
+        plugin.setup?(ObjCAnalytics(analytics: analyticsA))
+
+        var error: NSError?
+        #expect(wrapper.createWithDestinationConfig(["environmentId": "test-env-123"], error: &error) == true)
+
+        let viewController = UIViewController()
+        let window = UIWindow()
+        window.rootViewController = viewController
+        window.isHidden = false
+        wrapper.setViewController(viewController)
+
+        // Dispatch track from a background thread while main thread is busy so runOnMain enqueues onto main
+        let queued = DispatchSemaphore(value: 0)
+        nonisolated(unsafe) let backgroundWrapper = wrapper
+        DispatchQueue.global().async {
+            backgroundWrapper.track(ObjCTrackEvent(eventName: "A-private-event"))
+            queued.signal()
+        }
+        #expect(queued.wait(timeout: .now() + .seconds(5)) == .success)
+
+        // Tear down and reuse for client B before the main queue drains the queued track block
+        plugin.teardown?()
+        plugin.setup?(ObjCAnalytics(analytics: analyticsB))
+        #expect(wrapper.createWithDestinationConfig(["environmentId": "test-env-456"], error: &error) == true)
+
+        // Drain the main queue so any enqueued main-thread block runs now
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+
+        #expect(!mockAdapter.trackCalls.contains { $0.eventName == "A-private-event" })
+        #expect(!mockAdapter.trackAndPresentCalls.contains { $0.eventName == "A-private-event" })
+        #expect(!loggerB.debugMessages.contains { $0.contains("A-private-event") })
+        _ = window
+    }
+}
+
+private final class DebugCapturingSprigLogger: Logger, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _debugMessages: [String] = []
+
+    var debugMessages: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return _debugMessages
+    }
+
+    func debug(log: String) {
+        lock.lock()
+        _debugMessages.append(log)
+        lock.unlock()
     }
 }
 

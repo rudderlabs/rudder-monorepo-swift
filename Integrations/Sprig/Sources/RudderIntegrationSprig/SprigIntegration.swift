@@ -18,6 +18,12 @@ public class SprigIntegration: IntegrationPlugin, StandardIntegration {
         get { viewControllerLock.lock(); defer { viewControllerLock.unlock() }; return _viewController }
         set { viewControllerLock.lock(); defer { viewControllerLock.unlock() }; _viewController = newValue }
     }
+    private let loggingTokenLock = NSLock()
+    private var _loggingSubscriptionToken: UUID?
+    private var loggingSubscriptionToken: UUID? {
+        get { loggingTokenLock.lock(); defer { loggingTokenLock.unlock() }; return _loggingSubscriptionToken }
+        set { loggingTokenLock.lock(); defer { loggingTokenLock.unlock() }; _loggingSubscriptionToken = newValue }
+    }
     private var loggingListenerRegistered = false
 
     init(sprigAdapter: SprigAdapter, appSprigInstance: Any? = nil) {
@@ -94,6 +100,7 @@ public class SprigIntegration: IntegrationPlugin, StandardIntegration {
     }
 
     public func teardown() {
+        loggingSubscriptionToken = nil
         if loggingListenerRegistered {
             sprigAdapter.unregisterLoggingListener()
             loggingListenerRegistered = false
@@ -156,8 +163,11 @@ public class SprigIntegration: IntegrationPlugin, StandardIntegration {
     private func registerSprigLogging() {
         guard (analytics?.configuration.logLevel ?? LogLevel.none) != .none else { return }
 
+        let token = UUID()
+        loggingSubscriptionToken = token
         sprigAdapter.registerLoggingListener { [weak self] message in
-            self?.logger.verbose(log: "SprigIntegration: \(message)")
+            guard let self, self.loggingSubscriptionToken == token else { return }
+            self.logger.verbose(log: "SprigIntegration: \(message)")
         }
         loggingListenerRegistered = true
     }

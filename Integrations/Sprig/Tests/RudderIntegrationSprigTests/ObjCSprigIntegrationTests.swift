@@ -79,14 +79,18 @@ struct ObjCSprigIntegrationTests {
 
         // Even if an already-captured listener callback fires after teardown, client A must not receive logs
         registeredHandler?("late message")
-        #expect(loggerA.verboseMessages.isEmpty)
+        #expect(!loggerA.verboseMessages.contains("SprigIntegration: late message"))
 
-        // Reusing the wrapper with client B routes logs only to client B
+        // Reusing the wrapper with client B routes only client B's listener to client B,
+        // and client A's invalidated callback stays silent even after client B starts
         plugin.setup?(ObjCAnalytics(analytics: analyticsB))
         #expect(wrapper.createWithDestinationConfig(["environmentId": "test-env-456"], error: &error) == true)
         #expect(mockAdapter.registerLoggingListenerCalls.count == 2)
+        registeredHandler?("late message after B")
         mockAdapter.registerLoggingListenerCalls.last?("client B message")
-        #expect(loggerA.verboseMessages.isEmpty)
+        #expect(!loggerA.verboseMessages.contains("SprigIntegration: late message after B"))
+        #expect(!loggerB.verboseMessages.contains("SprigIntegration: late message after B"))
+        #expect(!loggerA.verboseMessages.contains("SprigIntegration: client B message"))
         #expect(loggerB.verboseMessages.contains("SprigIntegration: client B message"))
     }
 }

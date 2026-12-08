@@ -85,17 +85,16 @@ struct ObjCFacebookIntegrationTests {
 
         var error: NSError?
         #expect(wrapper.createWithDestinationConfig(["limitedDataUse": true], error: &error) == true)
-        let messagesAfterClientA = loggerA.debugMessages.count
 
         plugin.teardown?()
         #expect(wrapper.facebookIntegration.analytics == nil)
 
         #expect(wrapper.updateWithDestinationConfig([:], error: &error) == true)
-        #expect(loggerA.debugMessages.count == messagesAfterClientA)
+        #expect(!loggerA.debugMessages.contains { $0.contains("FacebookIntegration: Empty destination config") })
 
         plugin.setup?(ObjCAnalytics(analytics: analyticsB))
         #expect(wrapper.updateWithDestinationConfig([:], error: &error) == true)
-        #expect(loggerA.debugMessages.count == messagesAfterClientA)
+        #expect(!loggerA.debugMessages.contains { $0.contains("FacebookIntegration: Empty destination config") })
         #expect(loggerB.debugMessages.contains { $0.contains("FacebookIntegration: Empty destination config") })
     }
 

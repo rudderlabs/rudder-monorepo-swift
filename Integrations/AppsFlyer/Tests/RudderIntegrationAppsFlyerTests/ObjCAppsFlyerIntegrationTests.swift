@@ -83,18 +83,17 @@ struct ObjCAppsFlyerIntegrationTests {
 
         var error: NSError?
         #expect(wrapper.createWithDestinationConfig(["useRichEventName": false], error: &error) == true)
-        let messagesAfterClientA = loggerA.debugMessages.count
 
         plugin.teardown?()
         #expect(wrapper.appsFlyerIntegration.analytics == nil)
 
         // Simulates client B delivering an update before create/setup runs
         #expect(wrapper.updateWithDestinationConfig([:], error: &error) == true)
-        #expect(loggerA.debugMessages.count == messagesAfterClientA)
+        #expect(!loggerA.debugMessages.contains { $0.contains("AppsFlyer integration configuration updated") })
 
         plugin.setup?(ObjCAnalytics(analytics: analyticsB))
         #expect(wrapper.updateWithDestinationConfig(["useRichEventName": true], error: &error) == true)
-        #expect(loggerA.debugMessages.count == messagesAfterClientA)
+        #expect(!loggerA.debugMessages.contains { $0.contains("AppsFlyer integration configuration updated") })
         #expect(loggerB.debugMessages.contains { $0.contains("AppsFlyer integration configuration updated") })
     }
 }

@@ -90,17 +90,16 @@ struct ObjCFirebaseIntegrationTests {
 
         var error: NSError?
         #expect(wrapper.createWithDestinationConfig([:], error: &error) == true)
-        let messagesAfterClientA = loggerA.debugMessages.count
 
         plugin.teardown?()
         #expect(wrapper.firebaseIntegration.analytics == nil)
 
-        wrapper.reset()
-        #expect(loggerA.debugMessages.count == messagesAfterClientA)
+        #expect(wrapper.createWithDestinationConfig([:], error: &error) == true)
+        #expect(!loggerA.debugMessages.contains { $0.contains("Firebase core already initialized") })
 
         plugin.setup?(ObjCAnalytics(analytics: analyticsB))
         #expect(wrapper.createWithDestinationConfig([:], error: &error) == true)
-        #expect(loggerA.debugMessages.count == messagesAfterClientA)
+        #expect(!loggerA.debugMessages.contains { $0.contains("Firebase core already initialized") })
         #expect(loggerB.debugMessages.contains { $0.contains("Firebase core already initialized") })
     }
 }

@@ -205,7 +205,7 @@ With your own instance, the integration:
 
 The **Environment ID** connection setting still needs a value. The integration doesn't use it, but it rejects an empty value.
 
-When you remove the integration, it unregisters all Sprig logging listeners, also the ones that your app registered. The Sprig iOS SDK can't remove a single listener. This happens with or without your own Sprig instance. The Objective-C integration (`RSSSprigIntegration`) doesn't unregister listeners when you remove it.
+When you remove the integration, it unregisters all Sprig logging listeners, also the ones that your app registered. The Sprig iOS SDK can't remove a single listener. This happens with or without your own Sprig instance.
 
 ---
 

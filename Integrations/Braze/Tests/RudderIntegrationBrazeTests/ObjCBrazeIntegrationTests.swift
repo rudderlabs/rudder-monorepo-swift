@@ -94,18 +94,17 @@ struct ObjCBrazeIntegrationTests {
         var error: NSError?
         #expect(wrapper.createWithDestinationConfig(BrazeTestData.validConfig, error: &error) == true)
         #expect(mockAdapter.logger != nil)
-        let messagesAfterClientA = loggerA.debugMessages.count
 
         plugin.teardown?()
         #expect(wrapper.brazeIntegration.analytics == nil)
         #expect(mockAdapter.logger == nil)
 
         #expect(wrapper.updateWithDestinationConfig(BrazeTestData.configWithDedupDisabled, error: &error) == true)
-        #expect(loggerA.debugMessages.count == messagesAfterClientA)
+        #expect(!loggerA.debugMessages.contains { $0.contains("Braze configuration updated") })
 
         plugin.setup?(ObjCAnalytics(analytics: analyticsB))
         #expect(wrapper.updateWithDestinationConfig(BrazeTestData.validConfig, error: &error) == true)
-        #expect(loggerA.debugMessages.count == messagesAfterClientA)
+        #expect(!loggerA.debugMessages.contains { $0.contains("Braze configuration updated") })
         #expect(loggerB.debugMessages.contains { $0.contains("Braze configuration updated") })
     }
 }

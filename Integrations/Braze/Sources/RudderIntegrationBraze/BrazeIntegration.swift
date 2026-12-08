@@ -245,6 +245,13 @@ public class BrazeIntegration: IntegrationPlugin, StandardIntegration {
     public func flush() {
         brazeAdapter.requestImmediateDataFlush()
     }
+
+    /**
+     * Releases the adapter logger reference on plugin teardown
+     */
+    public func teardown() {
+        brazeAdapter.logger = nil
+    }
 }
 
 // MARK: - BrazeIntegrationError

@@ -89,6 +89,15 @@ public class ObjCBrazeIntegration: NSObject, ObjCIntegrationPlugin, ObjCStandard
         brazeIntegration.analytics = analytics.analytics
     }
 
+    /**
+     Tears down the wrapped integration and clears its analytics reference.
+     */
+    @objc
+    public func teardown() {
+        brazeIntegration.teardown()
+        brazeIntegration.analytics = nil
+    }
+
     // MARK: - ObjCIntegrationPlugin Methods
 
     /**

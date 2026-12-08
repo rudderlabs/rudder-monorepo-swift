@@ -66,4 +66,35 @@ struct ObjCAppsFlyerIntegrationTests {
         #expect(error == nil)
         #expect(logger.debugMessages.contains { $0.contains("AppsFlyer integration initialized") })
     }
+
+    @Test("given a wrapper torn down from client A, when reused before client B calls setup, then client A receives no logs")
+    func testTeardownClearsAnalyticsOnReuse() {
+        let loggerA = DebugCapturingLogger()
+        let analyticsA = makeAnalytics(logger: loggerA, logLevel: .debug)
+        defer { analyticsA.shutdown() }
+
+        let loggerB = DebugCapturingLogger()
+        let analyticsB = makeAnalytics(logger: loggerB, logLevel: .debug)
+        defer { analyticsB.shutdown() }
+
+        let wrapper = ObjCAppsFlyerIntegration(appsFlyerIntegration: AppsFlyerIntegration(appsFlyerAdapter: MockAppsFlyerAdapter()))
+        let plugin: ObjCPlugin = wrapper
+        plugin.setup?(ObjCAnalytics(analytics: analyticsA))
+
+        var error: NSError?
+        #expect(wrapper.createWithDestinationConfig(["useRichEventName": false], error: &error) == true)
+        let messagesAfterClientA = loggerA.debugMessages.count
+
+        plugin.teardown?()
+        #expect(wrapper.appsFlyerIntegration.analytics == nil)
+
+        // Simulates client B delivering an update before create/setup runs
+        #expect(wrapper.updateWithDestinationConfig([:], error: &error) == true)
+        #expect(loggerA.debugMessages.count == messagesAfterClientA)
+
+        plugin.setup?(ObjCAnalytics(analytics: analyticsB))
+        #expect(wrapper.updateWithDestinationConfig(["useRichEventName": true], error: &error) == true)
+        #expect(loggerA.debugMessages.count == messagesAfterClientA)
+        #expect(loggerB.debugMessages.contains { $0.contains("AppsFlyer integration configuration updated") })
+    }
 }

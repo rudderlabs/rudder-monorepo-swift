@@ -55,6 +55,13 @@ public class ObjCSprigIntegration: NSObject, ObjCIntegrationPlugin, ObjCStandard
         sprigIntegration.analytics = analytics.analytics
     }
 
+    /// Tears down the wrapped integration and clears its analytics reference.
+    @objc
+    public func teardown() {
+        sprigIntegration.teardown()
+        sprigIntegration.analytics = nil
+    }
+
     // MARK: - Public API
 
     /// Sets the view controller Sprig will present in-app surveys from.

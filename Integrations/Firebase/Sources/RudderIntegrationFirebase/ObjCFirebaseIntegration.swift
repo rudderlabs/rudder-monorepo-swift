@@ -79,6 +79,15 @@ public class ObjCFirebaseIntegration: NSObject, ObjCIntegrationPlugin, ObjCStand
         firebaseIntegration.analytics = analytics.analytics
     }
 
+    /**
+     Tears down the wrapped integration and clears its analytics reference.
+     */
+    @objc
+    public func teardown() {
+        firebaseIntegration.teardown()
+        firebaseIntegration.analytics = nil
+    }
+
     // MARK: - ObjCIntegrationPlugin Methods
 
     /**

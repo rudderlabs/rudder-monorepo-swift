@@ -18,12 +18,12 @@ public class SprigIntegration: IntegrationPlugin, StandardIntegration {
         get { viewControllerLock.lock(); defer { viewControllerLock.unlock() }; return _viewController }
         set { viewControllerLock.lock(); defer { viewControllerLock.unlock() }; _viewController = newValue }
     }
-    private let loggingTokenLock = NSLock()
-    private var _loggingSubscriptionToken: UUID?
-    private var loggingSubscriptionToken: UUID? {
-        get { loggingTokenLock.lock(); defer { loggingTokenLock.unlock() }; return _loggingSubscriptionToken }
-        set { loggingTokenLock.lock(); defer { loggingTokenLock.unlock() }; _loggingSubscriptionToken = newValue }
+    private struct LoggingSubscription {
+        let token: UUID
+        let logger: Logger
     }
+    private let loggingSubscriptionLock = NSLock()
+    private var loggingSubscription: LoggingSubscription?
     private var loggingListenerRegistered = false
 
     init(sprigAdapter: SprigAdapter, appSprigInstance: Any? = nil) {
@@ -100,7 +100,9 @@ public class SprigIntegration: IntegrationPlugin, StandardIntegration {
     }
 
     public func teardown() {
-        loggingSubscriptionToken = nil
+        loggingSubscriptionLock.lock()
+        loggingSubscription = nil
+        loggingSubscriptionLock.unlock()
         if loggingListenerRegistered {
             sprigAdapter.unregisterLoggingListener()
             loggingListenerRegistered = false
@@ -164,10 +166,17 @@ public class SprigIntegration: IntegrationPlugin, StandardIntegration {
         guard (analytics?.configuration.logLevel ?? LogLevel.none) != .none else { return }
 
         let token = UUID()
-        loggingSubscriptionToken = token
+        let subscription = LoggingSubscription(token: token, logger: logger)
+        loggingSubscriptionLock.lock()
+        loggingSubscription = subscription
+        loggingSubscriptionLock.unlock()
+
         sprigAdapter.registerLoggingListener { [weak self] message in
-            guard let self, self.loggingSubscriptionToken == token else { return }
-            self.logger.verbose(log: "SprigIntegration: \(message)")
+            guard let self else { return }
+            self.loggingSubscriptionLock.lock()
+            let activeLogger = self.loggingSubscription?.token == token ? self.loggingSubscription?.logger : nil
+            self.loggingSubscriptionLock.unlock()
+            activeLogger?.verbose(log: "SprigIntegration: \(message)")
         }
         loggingListenerRegistered = true
     }

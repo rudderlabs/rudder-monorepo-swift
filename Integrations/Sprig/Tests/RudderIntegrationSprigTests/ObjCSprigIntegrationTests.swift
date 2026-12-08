@@ -93,4 +93,71 @@ struct ObjCSprigIntegrationTests {
         #expect(!loggerA.verboseMessages.contains("SprigIntegration: client B message"))
         #expect(loggerB.verboseMessages.contains("SprigIntegration: client B message"))
     }
+
+    @Test("given an in-flight Sprig log callback for client A, when teardown and client B setup overlap with it, then client B never receives client A's message")
+    func testInFlightCallbackNeverLogsToReusedClientB() throws {
+        let entered = DispatchSemaphore(value: 0)
+        let proceed = DispatchSemaphore(value: 0)
+        let finished = DispatchSemaphore(value: 0)
+        let loggerA = BlockingVerboseLogger(onVerbose: { message in
+            if message == "SprigIntegration: in-flight A" {
+                entered.signal()
+                _ = proceed.wait(timeout: .now() + .seconds(5))
+            }
+        })
+        let analyticsA = makeAnalytics(logger: loggerA, logLevel: .verbose)
+        defer { analyticsA.shutdown() }
+
+        let loggerB = CapturingLogger()
+        let analyticsB = makeAnalytics(logger: loggerB, logLevel: .verbose)
+        defer { analyticsB.shutdown() }
+
+        let mockAdapter = MockSprigAdapter()
+        let wrapper = ObjCSprigIntegration(sprigIntegration: SprigIntegration(sprigAdapter: mockAdapter))
+        let plugin: ObjCPlugin = wrapper
+        plugin.setup?(ObjCAnalytics(analytics: analyticsA))
+
+        var error: NSError?
+        #expect(wrapper.createWithDestinationConfig(["environmentId": "test-env-123"], error: &error) == true)
+        let handlerA = try #require(mockAdapter.registerLoggingListenerCalls.first)
+
+        DispatchQueue.global().async {
+            handlerA("in-flight A")
+            finished.signal()
+        }
+
+        // Wait until callback A is in flight on loggerA, then tear down and reuse for client B
+        #expect(entered.wait(timeout: .now() + .seconds(5)) == .success)
+        plugin.teardown?()
+        plugin.setup?(ObjCAnalytics(analytics: analyticsB))
+        #expect(wrapper.createWithDestinationConfig(["environmentId": "test-env-456"], error: &error) == true)
+        proceed.signal()
+        #expect(finished.wait(timeout: .now() + .seconds(5)) == .success)
+
+        #expect(loggerA.verboseMessages.contains("SprigIntegration: in-flight A"))
+        #expect(!loggerB.verboseMessages.contains("SprigIntegration: in-flight A"))
+    }
+}
+
+private final class BlockingVerboseLogger: Logger, @unchecked Sendable {
+    private let lock = NSLock()
+    private var _verboseMessages: [String] = []
+    private let onVerbose: (String) -> Void
+
+    init(onVerbose: @escaping (String) -> Void) {
+        self.onVerbose = onVerbose
+    }
+
+    var verboseMessages: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return _verboseMessages
+    }
+
+    func verbose(log: String) {
+        onVerbose(log)
+        lock.lock()
+        _verboseMessages.append(log)
+        lock.unlock()
+    }
 }

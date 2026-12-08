@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.1.2](https://github.com/rudderlabs/rudder-monorepo-swift/compare/integration-sprig-2.1.1...integration-sprig-2.1.2) (2026-12-08)
+
+
+### Bug Fixes
+
+* propagate analytics in objc integration wrappers ([#99](https://github.com/rudderlabs/rudder-monorepo-swift/issues/99)) ([eb32b38](https://github.com/rudderlabs/rudder-monorepo-swift/commit/eb32b382f02e3e43679303435b837cdb2705d6e5))
+
 ## [2.1.1](https://github.com/rudderlabs/rudder-monorepo-swift/compare/integration-sprig-2.1.0...integration-sprig-2.1.1) (2026-11-27)
 
 

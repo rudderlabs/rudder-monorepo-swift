@@ -1,5 +1,12 @@
 # Changelog
 
+## [4.0.1](https://github.com/rudderlabs/rudder-monorepo-swift/compare/integration-braze-4.0.0...integration-braze-4.0.1) (2026-12-08)
+
+
+### Bug Fixes
+
+* propagate analytics in objc integration wrappers ([#99](https://github.com/rudderlabs/rudder-monorepo-swift/issues/99)) ([eb32b38](https://github.com/rudderlabs/rudder-monorepo-swift/commit/eb32b382f02e3e43679303435b837cdb2705d6e5))
+
 ## [4.0.0](https://github.com/rudderlabs/rudder-monorepo-swift/compare/integration-braze-3.0.1...integration-braze-4.0.0) (2026-11-23)
 
 

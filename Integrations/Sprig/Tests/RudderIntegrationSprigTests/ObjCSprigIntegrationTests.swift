@@ -168,7 +168,7 @@ struct ObjCSprigIntegrationTests {
 
     @Test("given a background track queued on the main thread, when teardown and client B setup finish before the main queue drains, then client B neither tracks nor logs client A's event")
     @MainActor
-    func testQueuedTrackInvalidatedByTeardownBeforeReuse() {
+    func testQueuedTrackInvalidatedByTeardownBeforeReuse() async {
         let loggerA = DebugCapturingSprigLogger()
         let analyticsA = makeAnalytics(logger: loggerA, logLevel: .debug)
         defer { analyticsA.shutdown() }
@@ -191,22 +191,30 @@ struct ObjCSprigIntegrationTests {
         window.isHidden = false
         wrapper.setViewController(viewController)
 
-        // Dispatch track from a background thread while main thread is busy so runOnMain enqueues onto main
-        let queued = DispatchSemaphore(value: 0)
+        // Dispatch track from a background thread while main thread is occupied so runOnMain enqueues onto DispatchQueue.main
         nonisolated(unsafe) let backgroundWrapper = wrapper
+        let enqueueDone = DispatchSemaphore(value: 0)
         DispatchQueue.global().async {
             backgroundWrapper.track(ObjCTrackEvent(eventName: "A-private-event"))
-            queued.signal()
+            enqueueDone.signal()
         }
-        #expect(queued.wait(timeout: .now() + .seconds(5)) == .success)
+        // Keep the main thread occupied until backgroundWrapper.track has enqueued its main-queue block,
+        // then tear down and reuse for client B before yielding the main queue.
+        func waitForEnqueue(_ semaphore: DispatchSemaphore) -> DispatchTimeoutResult {
+            semaphore.wait(timeout: .now() + .seconds(5))
+        }
+        #expect(waitForEnqueue(enqueueDone) == .success)
 
-        // Tear down and reuse for client B before the main queue drains the queued track block
         plugin.teardown?()
         plugin.setup?(ObjCAnalytics(analytics: analyticsB))
         #expect(wrapper.createWithDestinationConfig(["environmentId": "test-env-456"], error: &error) == true)
 
-        // Drain the main queue so any enqueued main-thread block runs now
-        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+        // Fence on DispatchQueue.main so any block enqueued before this point must finish before asserting
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async {
+                continuation.resume()
+            }
+        }
 
         #expect(!mockAdapter.trackCalls.contains { $0.eventName == "A-private-event" })
         #expect(!mockAdapter.trackAndPresentCalls.contains { $0.eventName == "A-private-event" })

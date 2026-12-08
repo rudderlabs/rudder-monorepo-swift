@@ -20,9 +20,9 @@ public class ObjCSprigIntegration: NSObject, ObjCIntegrationPlugin, ObjCStandard
         set { sprigIntegration.key = newValue }
     }
 
-    // MARK: - Private Properties
+    // MARK: - Internal Properties
 
-    private let sprigIntegration: SprigIntegration
+    let sprigIntegration: SprigIntegration
 
     // MARK: - Initializers
 
@@ -38,6 +38,21 @@ public class ObjCSprigIntegration: NSObject, ObjCIntegrationPlugin, ObjCStandard
     public init(sprig: UserLeap) {
         self.sprigIntegration = SprigIntegration(sprig: sprig)
         super.init()
+    }
+
+    /// Wraps the given integration, for example one with a test adapter.
+    init(sprigIntegration: SprigIntegration) {
+        self.sprigIntegration = sprigIntegration
+        super.init()
+    }
+
+    // MARK: - ObjCPlugin Methods
+
+    /// Gives the analytics client to the wrapped integration.
+    /// - Parameter analytics: The Objective-C analytics client.
+    @objc
+    public func setup(_ analytics: ObjCAnalytics) {
+        sprigIntegration.analytics = analytics.analytics
     }
 
     // MARK: - Public API

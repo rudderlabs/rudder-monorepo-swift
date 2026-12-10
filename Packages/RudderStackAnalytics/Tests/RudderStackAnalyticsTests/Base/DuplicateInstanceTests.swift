@@ -110,6 +110,52 @@ struct DuplicateInstanceTests {
         next.shutdown()
     }
 
+    @Test("given an instance that shut down and still uploads from its store, when a new instance starts for its write key, then the new instance queues its calls and uses the store only after the upload ends")
+    func testNewInstanceWaitsForTheStoreToClose() async throws {
+        let writeKey = MockConstant.mockWriteKey
+        let host = "store-close-\(UUID().uuidString).dataplane.com"
+        let storage = MockStorage()
+        let configurations = (0..<3).map { _ in
+            let config = MockProvider.createMockConfiguration(writeKey: writeKey, dataPlaneUrl: "https://\(host)", storage: storage)
+            config.trackApplicationLifecycleEvents = false
+            config.sessionConfiguration.automaticSessionTracking = false
+            config.flushPolicies = []
+            return config
+        }
+        let uploads = HeldUploads()
+        MockProvider.setupMockURLSession(host: host)
+        defer { MockProvider.teardownMockURLSession(host: host) }
+        MockURLProtocol.requestHandler = { uploads.receive($0) }
+
+        let old = Analytics(configuration: configurations[0])
+        old.track(name: "Old Event")
+        #expect(await storage.waitForEvents())
+        old.flush()
+        #expect(await waitUntil { uploads.bodies.count == 1 })
+        old.shutdown()
+
+        let new = Analytics(configuration: configurations[1])
+        new.track(name: "New Event")
+        let third = Analytics(configuration: configurations[2])
+
+        #expect(new.isAnalyticsShutdown == false)
+        #expect(new.anonymousId == nil)
+        #expect(RunningWriteKeys.find(writeKey) === new)
+        #expect(third.isAnalyticsShutdown)
+        try await Task.sleep(nanoseconds: 300_000_000)
+        #expect(storage.currentBatchEventCount == 0)
+        #expect(uploads.bodies.count == 1)
+
+        uploads.release()
+        #expect(await storage.waitForEventsContaining("New Event", timeout: 5))
+        new.flush()
+        #expect(await waitUntil(timeout: 5) { uploads.bodies.contains { $0.contains("New Event") } })
+        #expect(uploads.bodies.filter { $0.contains("Old Event") }.count == 1)
+        #expect(uploads.bodies.allSatisfy { (try? JSONSerialization.jsonObject(with: Data($0.utf8))) != nil })
+        #expect(new.anonymousId != nil)
+        new.shutdown()
+    }
+
     @Test("given instances for different write keys, when they start, then both run")
     func testDifferentWriteKeysBothRun() {
         let logger = MockLogger()
@@ -141,6 +187,34 @@ struct DuplicateInstanceTests {
         let running = instances.filter { !$0.isAnalyticsShutdown }
         #expect(running.count == 1)
         running.forEach { $0.shutdown() }
+    }
+}
+
+/// Records each upload body, and holds each upload until the test releases them.
+private final class HeldUploads {
+    private let lock = NSLock()
+    private let released = DispatchSemaphore(value: 0)
+    private var storedBodies: [String] = []
+
+    var bodies: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return storedBodies
+    }
+
+    func receive(_ request: URLRequest) -> (Int, Data?, [String: String]?) {
+        lock.lock()
+        storedBodies.append(String(decoding: request.mockBody ?? Data(), as: UTF8.self))
+        lock.unlock()
+        // Each upload passes the signal on to the next one.
+        if released.wait(timeout: .now() + 10) == .success {
+            released.signal()
+        }
+        return (200, Data("OK".utf8), nil)
+    }
+
+    func release() {
+        released.signal()
     }
 }
 

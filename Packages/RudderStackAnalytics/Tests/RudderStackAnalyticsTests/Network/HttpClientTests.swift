@@ -156,7 +156,7 @@ struct HttpClientTests {
 
         MockURLProtocol.requestHandler = { request in
             capturedContentEncoding = request.value(forHTTPHeaderField: "Content-Encoding")
-            capturedBody = bodyData(from: request)
+            capturedBody = request.mockBody
             return (200, expectedResponseData, _defaultHeaders)
         }
 
@@ -186,7 +186,7 @@ struct HttpClientTests {
 
         MockURLProtocol.requestHandler = { request in
             capturedContentEncoding = request.value(forHTTPHeaderField: "Content-Encoding")
-            capturedBody = bodyData(from: request)
+            capturedBody = request.mockBody
             return (200, expectedResponseData, _defaultHeaders)
         }
 
@@ -210,7 +210,7 @@ struct HttpClientTests {
 
         MockURLProtocol.requestHandler = { request in
             capturedContentEncoding = request.value(forHTTPHeaderField: "Content-Encoding")
-            capturedBody = bodyData(from: request)
+            capturedBody = request.mockBody
             return (200, expectedResponseData, _defaultHeaders)
         }
 
@@ -252,30 +252,6 @@ extension HttpClientTests {
         configuration.sessionConfiguration.automaticSessionTracking = false
         configuration.flushPolicies = []
         return Analytics(configuration: configuration)
-    }
-
-    private func bodyData(from request: URLRequest) -> Data? {
-        if let httpBody = request.httpBody {
-            return httpBody
-        }
-
-        guard let httpBodyStream = request.httpBodyStream else { return nil }
-        httpBodyStream.open()
-        defer { httpBodyStream.close() }
-
-        var data = Data()
-        var buffer = [UInt8](repeating: 0, count: 1_024)
-        while httpBodyStream.hasBytesAvailable {
-            let bufferCount = buffer.count
-            let bytesRead = buffer.withUnsafeMutableBufferPointer { pointer in
-                guard let baseAddress = pointer.baseAddress else { return -1 }
-                return httpBodyStream.read(baseAddress, maxLength: bufferCount)
-            }
-            guard bytesRead >= 0 else { return nil }
-            guard bytesRead > 0 else { break }
-            data.append(contentsOf: buffer.prefix(bytesRead))
-        }
-        return data
     }
 }
 

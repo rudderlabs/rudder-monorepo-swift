@@ -18,6 +18,8 @@ final class EventUploader {
     private let backoff: BackoffPolicyHandler
     private let retryHeadersProvider: RetryHeadersProvider
     private var lastBatchAnonymousId: String = ""
+    private var uploadTask: Task<Void, Never>?
+    @Synchronized private var backoffWait: Task<Void, Never>?
     
     private var storage: Storage {
         return self.analytics.configuration.storage
@@ -32,7 +34,7 @@ final class EventUploader {
     }
     
     func start() {
-        Task { [weak self] in
+        self.uploadTask = Task { [weak self] in
             guard let self else { return }
             
             for await _ in self.uploadChannel.receive() {
@@ -71,8 +73,16 @@ final class EventUploader {
     }
     
     func stop() {
-        guard !self.uploadChannel.isClosed else { return }
+        // Closed before the cancel, so a backoff wait that starts in between sees the closed channel and ends.
         self.uploadChannel.close()
+        self.backoffWait?.cancel()
+    }
+
+    /**
+     Returns after the uploader finishes the upload that is in flight at `stop()`.
+     */
+    func waitUntilStopped() async {
+        await self.uploadTask?.value
     }
 }
 
@@ -115,9 +125,9 @@ extension EventUploader {
                 shouldRetry = error is RetryableEventUploadError
                 isSourceNotFound = (error as? NonRetryableEventUploadError) == .error404
             }
-        } while shouldRetry && self.isSourceEnabled
+        } while shouldRetry && self.isSourceEnabled && !self.analytics.isAnalyticsShutdown
 
-        // The source became disabled during the retries; the retry headers stay for the next attempt.
+        // The source became disabled or the instance shut down during the retries; the retry headers stay for the next attempt.
         if shouldRetry {
             await self.backoff.reset()
             return .paused
@@ -144,8 +154,17 @@ extension EventUploader {
         // Record failure and Apply backoff for retryable errors
         if let retryableError = error as? RetryableEventUploadError {
             self.retryHeadersProvider.recordFailure(batchId: batchId, timestampInMillis: timestampInMillis, error: retryableError)
-            await self.backoff.waitWithBackoff()
+            await self.waitWithBackoff()
         }
+    }
+
+    // A separate task, so stop() can end the wait and a shut-down instance frees its write key without the delay.
+    private func waitWithBackoff() async {
+        let wait = Task { await self.backoff.waitWithBackoff() }
+        self.backoffWait = wait
+        if self.uploadChannel.isClosed { wait.cancel() }
+        await wait.value
+        self.backoffWait = nil
     }
     
     private func resetRetryState() async {

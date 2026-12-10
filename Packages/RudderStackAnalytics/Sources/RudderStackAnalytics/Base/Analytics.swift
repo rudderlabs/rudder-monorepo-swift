@@ -63,6 +63,20 @@ public class Analytics {
      Tracks the shutdown state of the analytics instance.
      */
     @Synchronized private(set) var isAnalyticsShutdown: Bool = false
+
+    // True from the shutdown() call on, also while that call waits in the queue for the start.
+    @Synchronized private(set) var isShutdownRequested: Bool = false
+
+    // The calls made while the instance waits for its write key; nil once the instance starts.
+    @Synchronized private var waitingCalls: [WaitingCall]?
+
+    @Synchronized private var startingThread: Thread?
+
+    // False while the instance waits for its write key, so the identity getters return nil, as in the Kotlin SDK.
+    @Synchronized private var isIdentityLoaded: Bool = true
+
+    // The time of the replayed call, so its event keeps the time at which the app made the call.
+    private var replayedCallTime: String?
     
     /**
      The per-instance logger, built from the configuration at init time.
@@ -82,6 +96,8 @@ public class Analytics {
     /**
      Initializes the `Analytics` with the given configuration.
      
+     When an earlier instance for the same write key still closes its store, this instance queues every call and starts after the close.
+
      - Parameter configuration: The configuration object containing settings and storage details.
      */
     public init(configuration: Configuration) {
@@ -94,20 +110,95 @@ public class Analytics {
 
         self.consentManagementState = createState(initialState: ConsentManagement.initialState(configuration.consentManagement))
 
-        guard RunningWriteKeys.claim(self) else {
+        switch RunningWriteKeys.claim(self) {
+        case .refused:
             self.isAnalyticsShutdown = true
             self.logger.error(log: "Analytics: An instance for this write key already runs in this process. This instance does not start and ignores every call. Reuse the running instance, or call shutdown() on it first.", error: nil)
             return
+        case .now:
+            self.start()
+        case .afterRelease:
+            self.waitingCalls = []
+            self.isIdentityLoaded = false
+            self.logger.info(log: "Analytics: An instance for this write key that shut down still closes its store. This instance queues every call and starts after the close.")
         }
+        // A wrapper SDK finds the instance only after its init completes.
+        RunningWriteKeys.markStarted(self)
+    }
 
+    private func start() {
         if configuration.consentManagement.enabled, !self.consentManagementState.value.active {
             self.logger.info(log: "Analytics: Consent management is enabled but no consent IDs were supplied; consent management is inactive for this session. Supply allowedConsentIds or deniedConsentIds in Configuration.")
         }
         
         self.setup()
-        // A wrapper SDK finds the instance only after its start completes.
-        RunningWriteKeys.markStarted(self)
     }
+}
+
+// MARK: - Wait For The Write Key
+
+extension Analytics {
+
+    /**
+     Queues `call` while the instance waits for an earlier instance for its write key to close its store.
+     Returns `true` when it queued `call`; the caller then returns at once.
+     */
+    private func queueUntilStarted(_ call: @escaping () -> Void) -> Bool {
+        guard self.isWaitingForWriteKey else { return false }
+        var queued = false
+        self.$waitingCalls.modify { calls in
+            guard calls != nil else { return }
+            calls?.append(WaitingCall(run: call, time: .currentTimeStamp))
+            queued = true
+        }
+        return queued
+    }
+
+    private var isWaitingForWriteKey: Bool {
+        self.waitingCalls != nil && self.startingThread !== Thread.current
+    }
+
+    func onWriteKeyReleased() {
+        logger.info(log: "Analytics: The earlier instance for this write key closed its store. This instance starts.")
+        // The main thread, where an app usually creates the instance.
+        DispatchQueue.main.async {
+            self.startAfterWait()
+        }
+    }
+
+    private func startAfterWait() {
+        self.startingThread = Thread.current
+        defer { self.startingThread = nil }
+
+        // The earlier instance can change the stored identity until it closes the store, so the identity loads now.
+        self.userIdentityState = createState(initialState: UserIdentity.initializeState(self.storage))
+        self.isIdentityLoaded = true
+        self.start()
+
+        while let waitingCall = self.takeNextWaitingCall() {
+            self.replayedCallTime = waitingCall.time
+            waitingCall.run()
+            self.replayedCallTime = nil
+        }
+    }
+
+    // Returns the next queued call, or ends the wait when the queue is empty.
+    private func takeNextWaitingCall() -> WaitingCall? {
+        var next: WaitingCall?
+        self.$waitingCalls.modify { calls in
+            if calls?.isEmpty == false {
+                next = calls?.removeFirst()
+            } else {
+                calls = nil
+            }
+        }
+        return next
+    }
+}
+
+private struct WaitingCall {
+    let run: () -> Void
+    let time: String
 }
 
 // MARK: - Session
@@ -121,6 +212,7 @@ extension Analytics {
      */
     public func startSession(sessionId: UInt64? = nil) {
         guard self.isAnalyticsActive else { return }
+        if queueUntilStarted({ self.startSession(sessionId: sessionId) }) { return }
         
         if let sessionId, String(sessionId).count < SessionConstants.minSessionIdLength {
             logger.error(log: "Analytics: Session ID should be at least \(SessionConstants.minSessionIdLength) characters long.", error: nil)
@@ -136,6 +228,7 @@ extension Analytics {
      */
     public func endSession() {
         guard self.isAnalyticsActive else { return }
+        if queueUntilStarted({ self.endSession() }) { return }
         self.sessionHandler?.endSession()
     }
     
@@ -163,7 +256,9 @@ extension Analytics {
         - options: An optional object for providing additional options. Defaults to `nil`.
      */
     public func track(name: String, properties: Properties? = nil, options: RudderOption? = nil) {
-        guard self.isAnalyticsActive, self.isSourceEnabled else { return }
+        guard self.isAnalyticsActive else { return }
+        if queueUntilStarted({ self.track(name: name, properties: properties, options: options) }) { return }
+        guard self.isSourceEnabled else { return }
         
         let event = TrackEvent(event: name, properties: properties, options: options, userIdentity: self.userIdentityState.value)
         self.process(event: event)
@@ -179,7 +274,9 @@ extension Analytics {
         - options: An Optional options for additional customization. Defaults to `nil`.
      */
     public func screen(screenName: String, category: String? = nil, properties: Properties? = nil, options: RudderOption? = nil) {
-        guard self.isAnalyticsActive, self.isSourceEnabled else { return }
+        guard self.isAnalyticsActive else { return }
+        if queueUntilStarted({ self.screen(screenName: screenName, category: category, properties: properties, options: options) }) { return }
+        guard self.isSourceEnabled else { return }
         
         let event = ScreenEvent(screenName: screenName, category: category, properties: properties, options: options, userIdentity: self.userIdentityState.value)
         self.process(event: event)
@@ -194,7 +291,9 @@ extension Analytics {
         - options: An Optional options for additional customization. Defaults to `nil`.
      */
     public func group(groupId: String, traits: Traits? = nil, options: RudderOption? = nil) {
-        guard self.isAnalyticsActive, self.isSourceEnabled else { return }
+        guard self.isAnalyticsActive else { return }
+        if queueUntilStarted({ self.group(groupId: groupId, traits: traits, options: options) }) { return }
+        guard self.isSourceEnabled else { return }
         
         let event = GroupEvent(groupId: groupId, traits: traits, options: options, userIdentity: self.userIdentityState.value)
         self.process(event: event)
@@ -210,6 +309,7 @@ extension Analytics {
      */
     public func identify(userId: String? = nil, traits: Traits? = nil, options: RudderOption? = nil) {
         guard self.isAnalyticsActive else { return }
+        if queueUntilStarted({ self.identify(userId: userId, traits: traits, options: options) }) { return }
         
         if let currentUserId = self.userId, !currentUserId.isEmpty,
            let newUserId = userId, !newUserId.isEmpty,
@@ -236,6 +336,7 @@ extension Analytics {
      */
     public func alias(newId: String, previousId: String? = nil, options: RudderOption? = nil) {
         guard self.isAnalyticsActive else { return }
+        if queueUntilStarted({ self.alias(newId: newId, previousId: previousId, options: options) }) { return }
         
         let preferedPreviousId = self.userIdentityState.value.resolvePreferredPreviousId(previousId ?? String.empty)
         self.userIdentityState.dispatch(action: SetUserIdAction(userId: newId))
@@ -252,7 +353,9 @@ extension Analytics {
      */
     @objc
     public func flush() {
-        guard self.isAnalyticsActive, self.isSourceEnabled else { return }
+        guard self.isAnalyticsActive else { return }
+        if queueUntilStarted({ self.flush() }) { return }
+        guard self.isSourceEnabled else { return }
         
         self.pluginChain?.apply { plugin in
             if let plugin = plugin as? RudderStackDataPlanePlugin {
@@ -270,6 +373,7 @@ extension Analytics {
      */
     public func reset(options: ResetOptions = ResetOptions()) {
         guard self.isAnalyticsActive else { return }
+        if queueUntilStarted({ self.reset(options: options) }) { return }
         
         self.userIdentityState.dispatch(action: ResetUserIdentityAction(entries: options.entries))
         self.userIdentityState.value.resetUserIdentity(storage: self.storage, entries: options.entries)
@@ -295,6 +399,7 @@ extension Analytics {
      */
     public func add(plugin: Plugin) {
         guard self.isAnalyticsActive else { return }
+        if queueUntilStarted({ self.add(plugin: plugin) }) { return }
         
         if let integrationPlugin = plugin as? IntegrationPlugin {
             integrationsController?.add(integration: integrationPlugin)
@@ -310,6 +415,7 @@ extension Analytics {
      */
     public func remove(plugin: Plugin) {
         guard self.isAnalyticsActive else { return }
+        if queueUntilStarted({ self.remove(plugin: plugin) }) { return }
         
         if let integrationPlugin = plugin as? IntegrationPlugin {
             integrationsController?.remove(integration: integrationPlugin)
@@ -330,9 +436,10 @@ extension Analytics {
      */
     public func shutdown() {
         guard self.isAnalyticsActive else { return }
+        self.isShutdownRequested = true
+        if queueUntilStarted({ self.shutdown() }) { return }
         logger.debug(log: "Analytics: Shutting down analytics")
         self.isAnalyticsShutdown = true
-        RunningWriteKeys.release(self)
         self.processEventChannel.close()
     }
     
@@ -344,6 +451,7 @@ extension Analytics {
      If the write key is invalid, it also clears the storage.
      */
     private func shutdownHook() async {
+        await self.pluginChain?.find(type: RudderStackDataPlanePlugin.self)?.stop()
         self.pluginChain?.removeAll()
         self.pluginChain = nil
         
@@ -355,6 +463,8 @@ extension Analytics {
         }
         
         logger.debug(log: "Analytics: Shutdown complete")
+        // The write key stays held until the store is no longer in use, so a new instance for it never shares the store.
+        RunningWriteKeys.release(self)
     }
 
     /**
@@ -468,7 +578,10 @@ extension Analytics {
             carrier.createdInForeground = self.lifecycleObserver?.foregroundState
             event = carrier
         }
-        
+        if let replayedCallTime, self.startingThread === Thread.current {
+            event.originalTimestamp = replayedCallTime
+        }
+
         do {
             try self.processEventChannel.send(event)
         } catch {
@@ -583,6 +696,7 @@ extension Analytics {
     
     public func setConsent(_ options: ConsentManagementOptions) {
         guard self.isAnalyticsActive else { return }
+        if queueUntilStarted({ self.setConsent(options) }) { return }
         
         guard self.consentManagementState.value.active else {
             self.logger.warn(log: "Analytics: Consent management is not active; setConsent has no effect. Enable it in Configuration's consentManagement and provide at least one consent ID.")
@@ -620,21 +734,21 @@ extension Analytics {
      Retrieves the current `anonymousId` value from the `userIdentityState`.
      */
     public var anonymousId: String? {
-        return self.isAnalyticsActive ? self.userIdentityState.value.anonymousId : nil
+        return self.isAnalyticsActive && self.isIdentityLoaded ? self.userIdentityState.value.anonymousId : nil
     }
     
     /**
      A computed property for accessing the `userId` in the current user identity state.
      */
     public var userId: String? {
-        return self.isAnalyticsActive ? self.userIdentityState.value.userId : nil
+        return self.isAnalyticsActive && self.isIdentityLoaded ? self.userIdentityState.value.userId : nil
     }
     
     /**
      A computed property for accessing the `traits` in the current user identity state.
      */
     public var traits: Traits? {
-        return self.isAnalyticsActive ? self.userIdentityState.value.traits : nil
+        return self.isAnalyticsActive && self.isIdentityLoaded ? self.userIdentityState.value.traits : nil
     }
     
     /**

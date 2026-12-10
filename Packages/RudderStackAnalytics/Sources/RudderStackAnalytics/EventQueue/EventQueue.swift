@@ -77,6 +77,15 @@ extension EventQueue {
         // Clear any Combine subscriptions
         self.cancellables.removeAll()
     }
+
+    /**
+     Stops the queue, and returns after the writer and the uploader finish their last work on the store.
+     */
+    func stopAndWait() async {
+        self.stop()
+        await self.eventWriter?.waitUntilStopped()
+        await self.eventUploader?.waitUntilStopped()
+    }
     
     func observeConfigAndUpdateSchedule() {
         // Observes the raw publisher (initial value included) so that the flush schedule starts

@@ -18,6 +18,7 @@ final class EventWriter {
     private let uploadChannel: AsyncChannel<String>
     private let flushEvent = ProcessingEvent(type: .flush)
     private var lastEventAnonymousId: String?
+    private var writeTask: Task<Void, Never>?
     private var storage: Storage {
         return self.analytics.configuration.storage
     }
@@ -54,7 +55,7 @@ final class EventWriter {
     }
     
     func start() {
-        Task { [weak self] in
+        self.writeTask = Task { [weak self] in
             guard let self else { return }
             
             for await event in self.writeChannel.receive() {
@@ -102,6 +103,13 @@ final class EventWriter {
     func stop() {
         guard !self.writeChannel.isClosed else { return }
         self.writeChannel.close()
+    }
+
+    /**
+     Returns after the writer stores the events that it received before `stop()`.
+     */
+    func waitUntilStopped() async {
+        await self.writeTask?.value
     }
 
     private func updateAnonymousIdAndRolloverIfNeeded(processingEvent: ProcessingEvent) async {

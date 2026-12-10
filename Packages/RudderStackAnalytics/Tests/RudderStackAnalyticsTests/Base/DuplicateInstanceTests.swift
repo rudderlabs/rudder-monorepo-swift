@@ -156,6 +156,30 @@ struct DuplicateInstanceTests {
         new.shutdown()
     }
 
+    @Test("given an event tracked just before shutdown, when a new instance starts for the write key, then the store holds the event")
+    func testShutdownStoresTheLastEvent() async {
+        for _ in 0..<20 {
+            let writeKey = MockConstant.mockWriteKey
+            let storage = MockStorage()
+            let configurations = (0..<2).map { _ in
+                let config = MockProvider.createMockConfiguration(writeKey: writeKey, storage: storage)
+                config.trackApplicationLifecycleEvents = false
+                config.sessionConfiguration.automaticSessionTracking = false
+                config.flushPolicies = []
+                return config
+            }
+
+            let old = Analytics(configuration: configurations[0])
+            old.track(name: "Last Event")
+            old.shutdown()
+            let new = Analytics(configuration: configurations[1])
+
+            #expect(await waitUntil(timeout: 5) { new.anonymousId != nil })
+            #expect(storage.currentBatchEventCount == 1)
+            new.shutdown()
+        }
+    }
+
     @Test("given instances for different write keys, when they start, then both run")
     func testDifferentWriteKeysBothRun() {
         let logger = MockLogger()

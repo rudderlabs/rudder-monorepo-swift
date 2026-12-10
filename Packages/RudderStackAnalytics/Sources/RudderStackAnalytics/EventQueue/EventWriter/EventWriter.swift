@@ -31,26 +31,23 @@ final class EventWriter {
         self.lastEventAnonymousId = storage.read(key: Constants.storageKeys.lastEventAnonymousId) ?? analytics.anonymousId
     }
     
+    // Sends at once, not from a new task, so an event that reaches the writer before shutdown is in the channel when shutdown closes it.
     func put(_ event: Event) {
-        Task {
-            do {
-                let processingEvent = ProcessingEvent(type: .message, event: event)
-                try self.writeChannel.send(processingEvent)
-                self.analytics.logger.verbose(log: "EventWriter: Event queued for writing (messageId=\(event.messageId))")
-            } catch {
-                self.analytics.logger.error(log: "Failed to send event to writeChannel", error: error)
-            }
+        do {
+            let processingEvent = ProcessingEvent(type: .message, event: event)
+            try self.writeChannel.send(processingEvent)
+            self.analytics.logger.verbose(log: "EventWriter: Event queued for writing (messageId=\(event.messageId))")
+        } catch {
+            self.analytics.logger.error(log: "Failed to send event to writeChannel", error: error)
         }
     }
 
     func flush() {
         self.analytics.logger.debug(log: "EventWriter: Flush signal sent to upload channel")
-        Task {
-            do {
-                try self.writeChannel.send(self.flushEvent)
-            } catch {
-                self.analytics.logger.error(log: "Failed to send flush signal to writeChannel", error: error)
-            }
+        do {
+            try self.writeChannel.send(self.flushEvent)
+        } catch {
+            self.analytics.logger.error(log: "Failed to send flush signal to writeChannel", error: error)
         }
     }
     

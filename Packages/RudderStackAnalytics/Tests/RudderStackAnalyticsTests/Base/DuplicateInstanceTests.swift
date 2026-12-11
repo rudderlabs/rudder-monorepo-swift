@@ -167,6 +167,54 @@ struct DuplicateInstanceTests {
         third.shutdown()
     }
 
+    @Test("given an instance that shut down and still uploads, when its replacement starts a manual session, the app goes to the background and back, and the old instance closes, then the replacement keeps its manual session and its flush timer")
+    func testReplacementKeepsItsSessionAndFlushTimer() async throws {
+        let writeKey = MockConstant.mockWriteKey
+        let host = "store-close-\(UUID().uuidString).dataplane.com"
+        let storage = MockStorage()
+        // One policy object for both, as the default configurations share one.
+        let frequencyPolicy = FrequencyFlushPolicy(flushIntervalInMillis: 3_600_000)
+        let configurations = (0..<2).map { _ in
+            let config = MockProvider.createMockConfiguration(writeKey: writeKey, dataPlaneUrl: "https://\(host)", storage: storage)
+            config.trackApplicationLifecycleEvents = false
+            config.flushPolicies = [frequencyPolicy]
+            return config
+        }
+        // With no timeout, a session handler that still listens starts a new automatic session on the next foreground.
+        configurations[0].sessionConfiguration = SessionConfiguration(sessionTimeoutInMillis: 0)
+        let uploads = HeldUploads()
+        MockProvider.setupMockURLSession(host: host)
+        defer { MockProvider.teardownMockURLSession(host: host) }
+        MockURLProtocol.requestHandler = { uploads.receive($0) }
+
+        var old: Analytics? = Analytics(configuration: configurations[0])
+        weak var closingOld = old
+        old?.track(name: "Old Event")
+        #expect(await storage.waitForEvents())
+        old?.flush()
+        #expect(await waitUntil { uploads.bodies.count == 1 })
+        old?.shutdown()
+        old = nil
+        #expect(await waitUntil { frequencyPolicy.flushTimer == nil })
+
+        let replacement = Analytics(configuration: configurations[1])
+        #expect(await waitUntil { frequencyPolicy.flushTimer != nil })
+        let manualSessionId: UInt64 = 1_234_567_890
+        replacement.startSession(sessionId: manualSessionId)
+        NotificationCenter.default.post(name: AppLifecycleEvent.background.notificationName, object: nil)
+        try await Task.sleep(nanoseconds: 50_000_000)
+        NotificationCenter.default.post(name: AppLifecycleEvent.foreground.notificationName, object: nil)
+        try await Task.sleep(nanoseconds: 300_000_000)
+
+        uploads.release()
+        #expect(await waitUntil(timeout: 5) { closingOld == nil })
+        let storedSessionId: String? = storage.read(key: Constants.storageKeys.sessionId)
+        #expect(storedSessionId == String(manualSessionId))
+        #expect(replacement.sessionId == manualSessionId)
+        #expect(frequencyPolicy.flushTimer != nil)
+        replacement.shutdown()
+    }
+
     @Test("given an event tracked just before shutdown and a new instance that shuts down at once, when the new instance closes the store, then the old instance closed it first and stored the event")
     func testShutdownStoresTheLastEvent() async {
         for _ in 0..<20 {

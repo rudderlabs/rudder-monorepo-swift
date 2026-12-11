@@ -362,12 +362,14 @@ extension Analytics {
      If the write key is invalid, it also clears the storage.
      */
     private func shutdownHook() async {
-        await self.pluginChain?.find(type: RudderStackDataPlanePlugin.self)?.stop()
+        let dataPlanePlugin = self.pluginChain?.find(type: RudderStackDataPlanePlugin.self)
         self.pluginChain?.removeAll()
         self.pluginChain = nil
-        
+
         await self.referenceCleanup()
-    
+        // After the lifecycle observers detach, so a replacement's session is not changed while the store closes.
+        await dataPlanePlugin?.stop()
+
         if self.isInvalidWriteKey {
             await self.storage.removeAll()
             logger.error(log: "Analytics: Invalid write key. Storage cleared", error: nil)

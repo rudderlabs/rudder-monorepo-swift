@@ -34,7 +34,7 @@ import Foundation
 public final class FrequencyFlushPolicy: FlushPolicy {
     
     /// The timer responsible for periodic flush operations.
-    private var flushTimer: Timer?
+    private(set) var flushTimer: Timer?
 
     /// The interval, in milliseconds, at which flush operations occur.
     private(set) var flushIntervalInMillis: UInt64

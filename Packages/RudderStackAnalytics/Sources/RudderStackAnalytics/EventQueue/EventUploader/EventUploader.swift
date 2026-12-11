@@ -22,7 +22,7 @@ final class EventUploader {
     @Synchronized private var backoffWait: Task<Void, Never>?
     
     private var storage: Storage {
-        return self.analytics.configuration.storage
+        return self.analytics.storage
     }
     
     init(analytics: Analytics, uploadChannel: AsyncChannel<String>, retryHeadersProvider: RetryHeadersProvider? = nil) {

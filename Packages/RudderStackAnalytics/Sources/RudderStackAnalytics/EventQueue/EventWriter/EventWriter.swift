@@ -20,7 +20,7 @@ final class EventWriter {
     private var lastEventAnonymousId: String?
     private var writeTask: Task<Void, Never>?
     private var storage: Storage {
-        return self.analytics.configuration.storage
+        return self.analytics.storage
     }
     
     init(analytics: Analytics, writeChannel: AsyncChannel<ProcessingEvent>, uploadChannel: AsyncChannel<String>) {

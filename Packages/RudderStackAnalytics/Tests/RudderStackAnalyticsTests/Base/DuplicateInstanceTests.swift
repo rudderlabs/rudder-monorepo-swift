@@ -110,12 +110,12 @@ struct DuplicateInstanceTests {
         next.shutdown()
     }
 
-    @Test("given an instance that shut down and still uploads from its store, when a new instance starts for its write key, then the new instance queues its calls and uses the store only after the upload ends")
-    func testNewInstanceWaitsForTheStoreToClose() async throws {
+    @Test("given an instance that shut down and still uploads from its store, when later instances start for its write key, then each starts at once with the identity, and writes to the store only after the instance before it closes the store")
+    func testNewInstancesWriteOnlyAfterTheStoreCloses() async throws {
         let writeKey = MockConstant.mockWriteKey
         let host = "store-close-\(UUID().uuidString).dataplane.com"
         let storage = MockStorage()
-        let configurations = (0..<3).map { _ in
+        let configurations = (0..<4).map { _ in
             let config = MockProvider.createMockConfiguration(writeKey: writeKey, dataPlaneUrl: "https://\(host)", storage: storage)
             config.trackApplicationLifecycleEvents = false
             config.sessionConfiguration.automaticSessionTracking = false
@@ -127,36 +127,47 @@ struct DuplicateInstanceTests {
         defer { MockProvider.teardownMockURLSession(host: host) }
         MockURLProtocol.requestHandler = { uploads.receive($0) }
 
-        let old = Analytics(configuration: configurations[0])
-        old.track(name: "Old Event")
-        #expect(await storage.waitForEvents())
-        old.flush()
+        let first = Analytics(configuration: configurations[0])
+        first.identify(userId: "user-1")
+        first.track(name: "First Event")
+        #expect(await storage.waitForCurrentBatchEvents(expectedCount: 2))
+        first.flush()
         #expect(await waitUntil { uploads.bodies.count == 1 })
-        old.shutdown()
+        let anonymousId = first.anonymousId
+        first.shutdown()
 
-        let new = Analytics(configuration: configurations[1])
-        new.track(name: "New Event")
+        let second = Analytics(configuration: configurations[1])
+        #expect(second.userId == "user-1")
+        #expect(second.anonymousId == anonymousId)
+        second.track(name: "Second Event")
+        second.shutdown()
         let third = Analytics(configuration: configurations[2])
+        third.track(name: "Third Event")
+        let refused = Analytics(configuration: configurations[3])
 
-        #expect(new.isAnalyticsShutdown == false)
-        #expect(new.anonymousId == nil)
-        #expect(RunningWriteKeys.find(writeKey) === new)
-        #expect(third.isAnalyticsShutdown)
+        #expect(third.userId == "user-1")
+        #expect(RunningWriteKeys.find(writeKey) === third)
+        #expect(refused.isAnalyticsShutdown)
         try await Task.sleep(nanoseconds: 300_000_000)
         #expect(storage.currentBatchEventCount == 0)
         #expect(uploads.bodies.count == 1)
 
         uploads.release()
-        #expect(await storage.waitForEventsContaining("New Event", timeout: 5))
-        new.flush()
-        #expect(await waitUntil(timeout: 5) { uploads.bodies.contains { $0.contains("New Event") } })
-        #expect(uploads.bodies.filter { $0.contains("Old Event") }.count == 1)
+        #expect(await waitUntil(timeout: 5) { storage.currentBatchEventCount == 2 })
+        #expect(await storage.waitForEventsContaining("Third Event"))
+        let stored = await storage.read().dataItems.map(\.batch).joined()
+        let secondIndex = try #require(stored.range(of: "Second Event")?.lowerBound)
+        let thirdIndex = try #require(stored.range(of: "Third Event")?.lowerBound)
+        #expect(secondIndex < thirdIndex)
+
+        third.flush()
+        #expect(await waitUntil(timeout: 5) { uploads.bodies.contains { $0.contains("Third Event") } })
+        #expect(uploads.bodies.filter { $0.contains("First Event") }.count == 1)
         #expect(uploads.bodies.allSatisfy { (try? JSONSerialization.jsonObject(with: Data($0.utf8))) != nil })
-        #expect(new.anonymousId != nil)
-        new.shutdown()
+        third.shutdown()
     }
 
-    @Test("given an event tracked just before shutdown, when a new instance starts for the write key, then the store holds the event")
+    @Test("given an event tracked just before shutdown and a new instance that shuts down at once, when the new instance closes the store, then the old instance closed it first and stored the event")
     func testShutdownStoresTheLastEvent() async {
         for _ in 0..<20 {
             let writeKey = MockConstant.mockWriteKey
@@ -173,11 +184,37 @@ struct DuplicateInstanceTests {
             old.track(name: "Last Event")
             old.shutdown()
             let new = Analytics(configuration: configurations[1])
-
-            #expect(await waitUntil(timeout: 5) { new.anonymousId != nil })
-            #expect(storage.currentBatchEventCount == 1)
             new.shutdown()
+
+            await new.storeClosed.wait()
+            #expect(old.storeClosed.isComplete)
+            #expect(storage.currentBatchEventCount == 1)
         }
+    }
+
+    @Test("given an instance on the default storage that identified a user and shut down, when a new instance starts for its write key, then the new instance has the identity at once")
+    func testNewInstanceReadsTheIdentityFromTheDefaultStorage() async {
+        let writeKey = MockConstant.mockWriteKey
+        MockProvider.setupMockURLSession()
+        let configurations = (0..<2).map { _ in
+            let config = Configuration(writeKey: writeKey, dataPlaneUrl: MockConstant.mockDataPlaneUrl)
+            config.trackApplicationLifecycleEvents = false
+            config.sessionConfiguration.automaticSessionTracking = false
+            return config
+        }
+
+        let first = Analytics(configuration: configurations[0])
+        first.identify(userId: "user-1", traits: ["plan": "pro"])
+        let anonymousId = first.anonymousId
+        first.shutdown()
+        let second = Analytics(configuration: configurations[1])
+
+        #expect(second.userId == "user-1")
+        #expect(second.anonymousId == anonymousId)
+        #expect(second.traits?["plan"] as? String == "pro")
+        second.shutdown()
+        await second.storeClosed.wait()
+        await configurations[1].storage.removeAll()
     }
 
     @Test("given instances for different write keys, when they start, then both run")

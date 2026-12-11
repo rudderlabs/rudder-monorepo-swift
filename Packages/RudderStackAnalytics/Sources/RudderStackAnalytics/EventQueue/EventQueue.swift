@@ -23,6 +23,8 @@ final class EventQueue {
     
     /** To hold Combine subscriptions */
     private var cancellables = Set<AnyCancellable>()
+
+    @Synchronized private var isStopped = false
     
     init(analytics: Analytics) {
         self.analytics = analytics
@@ -65,6 +67,14 @@ extension EventQueue {
      Stops the event management system by canceling flush policies and closing channels.
      */
     func stop() {
+        // Runs once: a later call, such as the one in deinit, would cancel the timer of a newer instance that shares the flush policies.
+        var wasStopped = false
+        self.$isStopped.modify { isStopped in
+            wasStopped = isStopped
+            isStopped = true
+        }
+        guard !wasStopped else { return }
+
         // Cancel flush policy first to prevent new uploads from being triggered
         self.eventWriter?.cancelSchedule()
         
@@ -76,6 +86,15 @@ extension EventQueue {
         
         // Clear any Combine subscriptions
         self.cancellables.removeAll()
+    }
+
+    /**
+     Stops the queue, and returns after the writer and the uploader finish their last work on the store.
+     */
+    func stopAndWait() async {
+        self.stop()
+        await self.eventWriter?.waitUntilStopped()
+        await self.eventUploader?.waitUntilStopped()
     }
     
     func observeConfigAndUpdateSchedule() {

@@ -146,3 +146,30 @@ final class MockURLProtocol: URLProtocol {
         }
     }
 }
+
+extension URLRequest {
+    /// The body that a `URLProtocol` sees: URLSession moves `httpBody` into `httpBodyStream`.
+    var mockBody: Data? {
+        if let httpBody = self.httpBody {
+            return httpBody
+        }
+
+        guard let httpBodyStream = self.httpBodyStream else { return nil }
+        httpBodyStream.open()
+        defer { httpBodyStream.close() }
+
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 1_024)
+        while httpBodyStream.hasBytesAvailable {
+            let bufferCount = buffer.count
+            let bytesRead = buffer.withUnsafeMutableBufferPointer { pointer in
+                guard let baseAddress = pointer.baseAddress else { return -1 }
+                return httpBodyStream.read(baseAddress, maxLength: bufferCount)
+            }
+            guard bytesRead >= 0 else { return nil }
+            guard bytesRead > 0 else { break }
+            data.append(contentsOf: buffer.prefix(bytesRead))
+        }
+        return data
+    }
+}

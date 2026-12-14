@@ -253,6 +253,33 @@ struct DuplicateInstanceTests {
         restarted.shutdown()
     }
 
+    @Test("given an instance that shut down, when a lifecycle callback reaches its session handler after its replacement starts a manual session, then the replacement keeps its manual session")
+    func testShutdownStopsTheOldSessionCallbacks() throws {
+        let writeKey = MockConstant.mockWriteKey
+        let storage = MockStorage()
+        let configurations = (0..<2).map { _ in
+            let config = MockProvider.createMockConfiguration(writeKey: writeKey, storage: storage)
+            config.trackApplicationLifecycleEvents = false
+            config.flushPolicies = []
+            return config
+        }
+        // With no timeout, a session handler that still listens starts a new automatic session on the next foreground.
+        configurations[0].sessionConfiguration = SessionConfiguration(sessionTimeoutInMillis: 0)
+
+        let old = Analytics(configuration: configurations[0])
+        let oldSessionHandler = try #require(old.sessionHandler)
+        old.shutdown()
+        let replacement = Analytics(configuration: configurations[1])
+        let manualSessionId: UInt64 = 1_234_567_890
+        replacement.startSession(sessionId: manualSessionId)
+        // A foreground that the old lifecycle observer delivers before the old instance runs its cleanup.
+        oldSessionHandler.onForeground()
+
+        let storedSessionId: String? = storage.read(key: Constants.storageKeys.sessionId)
+        #expect(storedSessionId == String(manualSessionId))
+        replacement.shutdown()
+    }
+
     @Test("given an event tracked just before shutdown and a new instance that shuts down at once, when the new instance closes the store, then the old instance closed it first and stored the event")
     func testShutdownStoresTheLastEvent() async {
         for _ in 0..<20 {

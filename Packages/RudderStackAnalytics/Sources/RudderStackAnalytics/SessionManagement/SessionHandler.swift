@@ -170,7 +170,7 @@ extension SessionHandler: LifecycleEventListener {
         self.analytics.lifecycleObserver?.addObserver(self)
     }
     
-    private func detachSessionTrackingObservers() {
+    func detachSessionTrackingObservers() {
         withSessionLock { isAutomaticTrackingActive = false }
         self.analytics.lifecycleObserver?.removeObserver(self)
     }

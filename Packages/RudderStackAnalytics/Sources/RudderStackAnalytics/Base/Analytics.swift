@@ -350,6 +350,8 @@ extension Analytics {
     public func shutdown() {
         guard self.isAnalyticsActive else { return }
         logger.debug(log: "Analytics: Shutting down analytics")
+        // Before a replacement can start, so this instance cannot change the session that the replacement saves.
+        self.sessionHandler?.detachSessionTrackingObservers()
         self.isAnalyticsShutdown = true
         self.processEventChannel.close()
     }

@@ -110,6 +110,7 @@ struct DuplicateInstanceTests {
         next.shutdown()
     }
 
+#if !os(watchOS) // URLProtocol-based mocks don’t work on watchOS..
     @Test("given an instance that shut down and still uploads from its store, when later instances start for its write key, then each starts at once with the identity, and writes to the store only after the instance before it closes the store")
     func testNewInstancesWriteOnlyAfterTheStoreCloses() async throws {
         let writeKey = MockConstant.mockWriteKey
@@ -252,6 +253,7 @@ struct DuplicateInstanceTests {
         #expect(restarted.traits?["plan"] as? String == "pro")
         restarted.shutdown()
     }
+#endif
 
     @Test("given an instance that shut down, when a lifecycle callback reaches its session handler after its replacement starts a manual session, then the replacement keeps its manual session")
     func testShutdownStopsTheOldSessionCallbacks() throws {

@@ -115,7 +115,11 @@ extension EventQueue {
                 guard let self else { return }
                 
                 if state.isEnabled {
-                    self.eventWriter?.startSchedule()
+                    // Under the stop flag, so a stop() on another thread cannot cancel the timer before it starts.
+                    self.$isStopped.modify { isStopped in
+                        guard !isStopped else { return }
+                        self.eventWriter?.startSchedule()
+                    }
                     if state.wasDisabled { self.flush() }
                 } else {
                     self.eventWriter?.cancelSchedule()

@@ -194,8 +194,6 @@ def test(keys=None, root=ROOT, env=os.environ):
         raise ValueError(f"Unknown package: {', '.join(unknown)} (known: {', '.join(packages) or 'none'})")
     data = manifest(root)
     simulator = run([PICK_SIMULATOR], cwd=root)
-    # A test that starts before the boot completes can wait forever on UIKit's first UIScreen setup.
-    run(["xcrun", "simctl", "bootstatus", simulator, "-b"], cwd=root)
     for key in keys or packages:
         clear_coverage(key, root)
         with tempfile.TemporaryDirectory(prefix=f"test-{key}-") as temp:

@@ -215,6 +215,44 @@ struct DuplicateInstanceTests {
         replacement.shutdown()
     }
 
+    @Test("given an instance that shut down and still uploads, when its replacement identifies a user and the old upload then gets a 401, then a restarted instance has the replacement's identity")
+    func testLateInvalidWriteKeyKeepsTheReplacementIdentity() async {
+        let writeKey = MockConstant.mockWriteKey
+        let host = "store-close-\(UUID().uuidString).dataplane.com"
+        let storage = MockStorage()
+        let configurations = (0..<3).map { _ in
+            let config = MockProvider.createMockConfiguration(writeKey: writeKey, dataPlaneUrl: "https://\(host)", storage: storage)
+            config.trackApplicationLifecycleEvents = false
+            config.sessionConfiguration.automaticSessionTracking = false
+            config.flushPolicies = []
+            return config
+        }
+        let uploads = HeldUploads(statusCode: 401)
+        MockProvider.setupMockURLSession(host: host)
+        defer { MockProvider.teardownMockURLSession(host: host) }
+        MockURLProtocol.requestHandler = { uploads.receive($0) }
+
+        let old = Analytics(configuration: configurations[0])
+        old.track(name: "Old Event")
+        #expect(await storage.waitForEvents())
+        old.flush()
+        #expect(await waitUntil { uploads.bodies.count == 1 })
+        old.shutdown()
+
+        let replacement = Analytics(configuration: configurations[1])
+        replacement.identify(userId: "user-2", traits: ["plan": "pro"])
+        uploads.release()
+        await old.storeClosed.wait()
+        #expect(old.isInvalidWriteKey)
+        replacement.shutdown()
+        await replacement.storeClosed.wait()
+
+        let restarted = Analytics(configuration: configurations[2])
+        #expect(restarted.userId == "user-2")
+        #expect(restarted.traits?["plan"] as? String == "pro")
+        restarted.shutdown()
+    }
+
     @Test("given an event tracked just before shutdown and a new instance that shuts down at once, when the new instance closes the store, then the old instance closed it first and stored the event")
     func testShutdownStoresTheLastEvent() async {
         for _ in 0..<20 {
@@ -303,7 +341,12 @@ struct DuplicateInstanceTests {
 private final class HeldUploads {
     private let lock = NSLock()
     private let released = DispatchSemaphore(value: 0)
+    private let statusCode: Int
     private var storedBodies: [String] = []
+
+    init(statusCode: Int = 200) {
+        self.statusCode = statusCode
+    }
 
     var bodies: [String] {
         lock.lock()
@@ -319,7 +362,7 @@ private final class HeldUploads {
         if released.wait(timeout: .now() + 10) == .success {
             released.signal()
         }
-        return (200, Data("OK".utf8), nil)
+        return (statusCode, Data("OK".utf8), nil)
     }
 
     func release() {

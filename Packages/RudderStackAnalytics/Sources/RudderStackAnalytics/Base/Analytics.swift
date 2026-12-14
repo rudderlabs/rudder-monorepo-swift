@@ -371,7 +371,10 @@ extension Analytics {
         await dataPlanePlugin?.stop()
 
         if self.isInvalidWriteKey {
-            await self.storage.removeAll()
+            // The events of a replacement wait for this instance to close the store, so this removes only this instance's batches.
+            await self.storage.removeAllEvents()
+            // A replacement that already claimed the write key owns the saved values, such as its user ID and traits.
+            RunningWriteKeys.whileHeld(by: self) { self.storage.removeAllValues() }
             logger.error(log: "Analytics: Invalid write key. Storage cleared", error: nil)
         }
         

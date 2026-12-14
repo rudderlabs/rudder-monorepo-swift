@@ -44,9 +44,9 @@ final class GatedStorage: Storage {
         self.storage.resolveBatchId(batchReference: batchReference)
     }
 
-    func removeAll() async {
+    func removeAllEvents() async {
         await self.storeFree.wait()
-        await self.storage.removeAll()
+        await self.storage.removeAllEvents()
     }
 
     // Key-value calls do not wait: they are synchronous, and the new instance writes the event-store keys only after a gated call.
@@ -60,6 +60,10 @@ final class GatedStorage: Storage {
 
     func remove(key: String) {
         self.storage.remove(key: key)
+    }
+
+    func removeAllValues() {
+        self.storage.removeAllValues()
     }
 }
 

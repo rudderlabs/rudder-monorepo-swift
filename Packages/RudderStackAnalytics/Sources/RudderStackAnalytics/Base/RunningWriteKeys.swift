@@ -55,6 +55,17 @@ public enum RunningWriteKeys {
     }
 
     /**
+     Runs `body` when `analytics` still holds its write key. No instance can claim the write key while `body` runs.
+     */
+    static func whileHeld(by analytics: Analytics, _ body: () -> Void) {
+        let writeKey = analytics.configuration.writeKey
+        $instances.modify { instances in
+            guard instances[writeKey]?.analytics === analytics else { return }
+            body()
+        }
+    }
+
+    /**
      Frees the write key of `analytics`, when `analytics` holds it. The instance calls it after it closes its store.
      */
     static func release(_ analytics: Analytics) {

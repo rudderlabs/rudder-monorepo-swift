@@ -194,12 +194,14 @@ struct DuplicateInstanceTests {
         #expect(await storage.waitForEvents())
         old?.flush()
         #expect(await waitUntil { uploads.bodies.count == 1 })
+        #expect(await waitUntil { old.flatMap { frequencyPolicy.flushTimer(for: $0) } != nil })
+        let oldTimer = old.flatMap { frequencyPolicy.flushTimer(for: $0) }
         old?.shutdown()
         old = nil
-        #expect(await waitUntil { frequencyPolicy.flushTimer == nil })
+        #expect(await waitUntil { oldTimer?.isValid == false })
 
         let replacement = Analytics(configuration: configurations[1])
-        #expect(await waitUntil { frequencyPolicy.flushTimer != nil })
+        #expect(await waitUntil { frequencyPolicy.flushTimer(for: replacement) != nil })
         let manualSessionId: UInt64 = 1_234_567_890
         replacement.startSession(sessionId: manualSessionId)
         NotificationCenter.default.post(name: AppLifecycleEvent.background.notificationName, object: nil)
@@ -212,7 +214,7 @@ struct DuplicateInstanceTests {
         let storedSessionId: String? = storage.read(key: Constants.storageKeys.sessionId)
         #expect(storedSessionId == String(manualSessionId))
         #expect(replacement.sessionId == manualSessionId)
-        #expect(frequencyPolicy.flushTimer != nil)
+        #expect(frequencyPolicy.flushTimer(for: replacement)?.isValid == true)
         replacement.shutdown()
     }
 

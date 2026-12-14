@@ -55,6 +55,7 @@ protocol NetworkMonitorProtocol {
  This class monitors the network connectivity status and interfaces using the Network framework.
  */
 class NetworkMonitor: NetworkMonitorProtocol {
+    private static let firstPathTimeout: DispatchTimeInterval = .seconds(1)
     private let monitor = NWPathMonitor()
 
     init() {
@@ -64,7 +65,8 @@ class NetworkMonitor: NetworkMonitorProtocol {
         }
         let queue = DispatchQueue(label: "NetworkMonitor")
         monitor.start(queue: queue)
-        semaphore.wait()
+        // Until the first update arrives, the path has no interface, so wifi and cellular read as false.
+        _ = semaphore.wait(timeout: .now() + Self.firstPathTimeout)
     }
 
     var status: NWPath.Status {

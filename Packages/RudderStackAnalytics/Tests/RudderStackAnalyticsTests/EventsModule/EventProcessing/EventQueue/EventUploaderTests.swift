@@ -344,30 +344,38 @@ class EventUploaderTests {
         #expect(mockStorage.batchCount == 1)
     }
 
-    @Test("given an upload waits to retry, when the uploader stops, then the uploader stops the retries and keeps the batch")
-    func testRetryStopsWhenUploaderStops() async throws {
+    @Test("given an upload in flight or in a backoff wait, when the uploader stops, then it ends at once, sends no other request, records no failure for the stop, and keeps the batch",
+          arguments: [(holdsRequest: true, recordedFailures: 0), (holdsRequest: false, recordedFailures: 1)])
+    func testStopEndsTheUploadAtOnce(holdsRequest: Bool, recordedFailures: Int) async throws {
         let mockEventJson = try #require(MockProvider.mockTrackEvent.jsonString)
         await mockStorage.write(event: mockEventJson)
         await mockStorage.rollover()
-        let dataItem = try #require(await mockStorage.read().dataItems.first)
 
         var callCount = 0
-        let eventUploader = self.eventUploader
-        let sourceConfigState = analytics.sourceConfigState
+        let heldRequest = DispatchSemaphore(value: 0)
+        defer { heldRequest.signal() }
+        let retryHeadersProvider = MockRetryHeadersProvider()
+        let channel = AsyncChannel<String>()
+        let uploader = EventUploader(analytics: analytics, uploadChannel: channel, retryHeadersProvider: retryHeadersProvider)
         MockProvider.setupMockURLSession(host: host)
         MockURLProtocol.requestHandler = { request in
             guard request.httpMethod == "POST" else { return (200, nil, nil) }
             callCount += 1
-            eventUploader.stop()
-            // Ends a retry loop that ignores the stop, so the test fails on the count and does not hang.
-            if callCount >= 5 { sourceConfigState.dispatch(action: DisableSourceConfigAction()) }
+            if holdsRequest { _ = heldRequest.wait(timeout: .now() + 10) }
             return (statusCode: 502, data: nil, headers: nil)
         }
 
-        let outcome = await eventUploader.uploadBatch(dataItem.batch, reference: dataItem.reference)
-        #expect(outcome == .paused)
+        uploader.start()
+        try channel.send("upload")
+        #expect(await waitUntil { callCount == 1 })
+        try await Task.sleep(nanoseconds: 200_000_000)
+        let stopStart = Date()
+        uploader.stop()
+        await uploader.waitUntilStopped()
 
+        #expect(Date().timeIntervalSince(stopStart) < 5)
         #expect(callCount == 1)
+        #expect(retryHeadersProvider.recordFailureCallCount == recordedFailures)
         #expect(mockStorage.batchCount == 1)
     }
 

@@ -111,8 +111,8 @@ struct DuplicateInstanceTests {
     }
 
 #if !os(watchOS) // URLProtocol-based mocks don’t work on watchOS..
-    @Test("given an instance that shut down and still uploads from its store, when later instances start for its write key, then each starts at once with the identity, and writes to the store only after the instance before it closes the store")
-    func testNewInstancesWriteOnlyAfterTheStoreCloses() async throws {
+    @Test("given an instance that shut down with an upload in flight, when later instances start for its write key, then the shutdown cancels the upload, each instance starts at once with the identity and writes in order, and a later instance sends the cancelled batch")
+    func testShutdownCancelsTheUploadAndKeepsTheBatch() async throws {
         let writeKey = MockConstant.mockWriteKey
         let host = "store-close-\(UUID().uuidString).dataplane.com"
         let storage = MockStorage()
@@ -149,26 +149,24 @@ struct DuplicateInstanceTests {
         #expect(third.userId == "user-1")
         #expect(RunningWriteKeys.find(writeKey) === third)
         #expect(refused.isAnalyticsShutdown)
-        try await Task.sleep(nanoseconds: 300_000_000)
-        #expect(storage.currentBatchEventCount == 0)
-        #expect(uploads.bodies.count == 1)
-
-        uploads.release()
+        // The old upload is still held, so only the cancel lets each instance close the store.
         #expect(await waitUntil(timeout: 5) { storage.currentBatchEventCount == 2 })
         #expect(await storage.waitForEventsContaining("Third Event"))
+        #expect(uploads.bodies.count == 1)
         let stored = await storage.read().dataItems.map(\.batch).joined()
         let secondIndex = try #require(stored.range(of: "Second Event")?.lowerBound)
         let thirdIndex = try #require(stored.range(of: "Third Event")?.lowerBound)
         #expect(secondIndex < thirdIndex)
 
+        uploads.release()
         third.flush()
         #expect(await waitUntil(timeout: 5) { uploads.bodies.contains { $0.contains("Third Event") } })
-        #expect(uploads.bodies.filter { $0.contains("First Event") }.count == 1)
+        #expect(uploads.bodies.filter { $0.contains("First Event") }.count == 2)
         #expect(uploads.bodies.allSatisfy { (try? JSONSerialization.jsonObject(with: Data($0.utf8))) != nil })
         third.shutdown()
     }
 
-    @Test("given an instance that shut down and still uploads, when its replacement starts a manual session, the app goes to the background and back, and the old instance closes, then the replacement keeps its manual session and its flush timer")
+    @Test("given an instance that shut down with an upload in flight, when its replacement starts a manual session, the app goes to the background and back, and the old instance closes, then the replacement keeps its manual session and its flush timer")
     func testReplacementKeepsItsSessionAndFlushTimer() async throws {
         let writeKey = MockConstant.mockWriteKey
         let host = "store-close-\(UUID().uuidString).dataplane.com"
@@ -217,36 +215,26 @@ struct DuplicateInstanceTests {
         #expect(frequencyPolicy.flushTimer(for: replacement)?.isValid == true)
         replacement.shutdown()
     }
+#endif
 
-    @Test("given an instance that shut down and still uploads, when its replacement identifies a user and the old upload then gets a 401, then a restarted instance has the replacement's identity")
-    func testLateInvalidWriteKeyKeepsTheReplacementIdentity() async {
+    @Test("given an instance that shut down for an invalid write key, when its replacement identifies a user while the old instance clears the store, then a restarted instance has the replacement's identity")
+    func testInvalidWriteKeyCleanupKeepsTheReplacementIdentity() async {
         let writeKey = MockConstant.mockWriteKey
-        let host = "store-close-\(UUID().uuidString).dataplane.com"
         let storage = MockStorage()
         let configurations = (0..<3).map { _ in
-            let config = MockProvider.createMockConfiguration(writeKey: writeKey, dataPlaneUrl: "https://\(host)", storage: storage)
+            let config = MockProvider.createMockConfiguration(writeKey: writeKey, storage: storage)
             config.trackApplicationLifecycleEvents = false
             config.sessionConfiguration.automaticSessionTracking = false
             config.flushPolicies = []
             return config
         }
-        let uploads = HeldUploads(statusCode: 401)
-        MockProvider.setupMockURLSession(host: host)
-        defer { MockProvider.teardownMockURLSession(host: host) }
-        MockURLProtocol.requestHandler = { uploads.receive($0) }
 
         let old = Analytics(configuration: configurations[0])
-        old.track(name: "Old Event")
-        #expect(await storage.waitForEvents())
-        old.flush()
-        #expect(await waitUntil { uploads.bodies.count == 1 })
-        old.shutdown()
-
+        old.identify(userId: "user-1")
+        old.handleInvalidWriteKey()
         let replacement = Analytics(configuration: configurations[1])
         replacement.identify(userId: "user-2", traits: ["plan": "pro"])
-        uploads.release()
         await old.storeClosed.wait()
-        #expect(old.isInvalidWriteKey)
         replacement.shutdown()
         await replacement.storeClosed.wait()
 
@@ -255,7 +243,6 @@ struct DuplicateInstanceTests {
         #expect(restarted.traits?["plan"] as? String == "pro")
         restarted.shutdown()
     }
-#endif
 
     @Test("given an instance that shut down, when a lifecycle callback reaches its session handler after its replacement starts a manual session, then the replacement keeps its manual session")
     func testShutdownStopsTheOldSessionCallbacks() throws {
@@ -372,12 +359,7 @@ struct DuplicateInstanceTests {
 private final class HeldUploads {
     private let lock = NSLock()
     private let released = DispatchSemaphore(value: 0)
-    private let statusCode: Int
     private var storedBodies: [String] = []
-
-    init(statusCode: Int = 200) {
-        self.statusCode = statusCode
-    }
 
     var bodies: [String] {
         lock.lock()
@@ -393,7 +375,7 @@ private final class HeldUploads {
         if released.wait(timeout: .now() + 10) == .success {
             released.signal()
         }
-        return (statusCode, Data("OK".utf8), nil)
+        return (200, Data("OK".utf8), nil)
     }
 
     func release() {

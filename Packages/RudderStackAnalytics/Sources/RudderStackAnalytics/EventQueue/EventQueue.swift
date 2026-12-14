@@ -89,7 +89,7 @@ extension EventQueue {
     }
 
     /**
-     Stops the queue, and returns after the writer and the uploader finish their last work on the store.
+     Stops the queue, and returns after the writer stores the events that it holds and the cancelled uploader ends.
      */
     func stopAndWait() async {
         self.stop()

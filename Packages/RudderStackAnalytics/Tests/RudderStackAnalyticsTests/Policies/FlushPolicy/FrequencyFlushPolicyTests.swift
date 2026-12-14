@@ -32,6 +32,23 @@ struct FrequencyFlushPolicyTests {
     }
     
     // MARK: - Timer Scheduling Tests
+
+    @Test("given a policy that two instances share, when the old instance cancels after the new one scheduled, then only the new instance's timer runs")
+    func testCancelKeepsTheTimerOfAnotherInstance() {
+        let policy = FrequencyFlushPolicy(flushIntervalInMillis: 3_600_000)
+        let old = MockAnalytics()
+        let new = MockAnalytics()
+
+        policy.scheduleFlush(analytics: old)
+        let oldTimer = policy.flushTimer
+        policy.scheduleFlush(analytics: new)
+        policy.cancelScheduleFlush(analytics: old)
+
+        #expect(oldTimer?.isValid == false)
+        #expect(policy.flushTimer?.isValid == true)
+        policy.cancelScheduleFlush(analytics: new)
+        #expect(policy.flushTimer == nil)
+    }
     
     @Test("given policy with analytics, when schedule flush is called, then timer should be created")
     func testScheduleFlushCreatesTimer() {

@@ -33,8 +33,15 @@ import Foundation
  */
 public final class FrequencyFlushPolicy: FlushPolicy {
     
+    // Instances that share this policy schedule and cancel from different threads.
+    private let lock = NSLock()
+    private var timer: Timer?
+    private weak var timerOwner: Analytics?
+
     /// The timer responsible for periodic flush operations.
-    private(set) var flushTimer: Timer?
+    var flushTimer: Timer? {
+        lock.withLock { timer }
+    }
 
     /// The interval, in milliseconds, at which flush operations occur.
     private(set) var flushIntervalInMillis: UInt64
@@ -56,21 +63,44 @@ public final class FrequencyFlushPolicy: FlushPolicy {
     func scheduleFlush(analytics: Analytics) {
         let millisecondsInSecond: TimeInterval = 1000.0
         
-        self.flushTimer = Timer.scheduledTimer(
+        let newTimer = Timer.scheduledTimer(
             withTimeInterval: TimeInterval(flushIntervalInMillis) / millisecondsInSecond,
             repeats: true,
             block: { [weak analytics] _ in
                 analytics?.flush()
             }
         )
+        let previousTimer = lock.withLock {
+            defer {
+                timer = newTimer
+                timerOwner = analytics
+            }
+            return timer
+        }
+        previousTimer?.invalidate()
+    }
+
+    /**
+     Cancels the scheduled flush operations of `analytics`. A timer that another instance scheduled keeps running.
+     */
+    func cancelScheduleFlush(analytics: Analytics) {
+        let ownTimer = lock.withLock { () -> Timer? in
+            guard timerOwner === analytics else { return nil }
+            defer { timer = nil }
+            return timer
+        }
+        ownTimer?.invalidate()
     }
 
     /**
      Cancels the scheduled periodic flush operations.
      */
     func cancelScheduleFlush() {
-        flushTimer?.invalidate()
-        flushTimer = nil
+        let currentTimer = lock.withLock {
+            defer { timer = nil }
+            return timer
+        }
+        currentTimer?.invalidate()
     }
 
     /**

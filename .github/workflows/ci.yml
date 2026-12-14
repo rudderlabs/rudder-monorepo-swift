@@ -145,15 +145,6 @@ jobs:
         env:
           PACKAGE: ${{ matrix.package }}
           PACKAGE_CI_COVERAGE: ${{ github.event_name == 'push' && '1' || '0' }}
-      # Temporary: the simulator log shows why UIKit's setup message to the simulator gets no reply.
-      - name: Save the simulator log
-        if: failure()
-        continue-on-error: true
-        run: >
-          xcrun simctl spawn booted log show --last 15m --style compact --info --debug
-          --predicate 'process == "xctest" OR process == "SpringBoard" OR process == "backboardd"
-          OR subsystem CONTAINS "FrontBoard" OR subsystem CONTAINS "BoardServices" OR subsystem CONTAINS "UIKitServices"'
-          > "$RUNNER_TEMP/test-samples/simulator.log"
       - name: Upload test samples
         if: failure()
         continue-on-error: true

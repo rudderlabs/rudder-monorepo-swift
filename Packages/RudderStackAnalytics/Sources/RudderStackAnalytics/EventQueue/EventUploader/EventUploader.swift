@@ -125,9 +125,9 @@ extension EventUploader {
                 shouldRetry = error is RetryableEventUploadError
                 isSourceNotFound = (error as? NonRetryableEventUploadError) == .error404
             }
-        } while shouldRetry && self.isSourceEnabled && !self.analytics.isAnalyticsShutdown
+        } while shouldRetry && self.isSourceEnabled && !self.analytics.isAnalyticsShutdown && !self.uploadChannel.isClosed
 
-        // The source became disabled or the instance shut down during the retries; the retry headers stay for the next attempt.
+        // The source became disabled, the instance shut down, or the uploader stopped during the retries; the retry headers stay for the next attempt.
         if shouldRetry {
             await self.backoff.reset()
             return .paused

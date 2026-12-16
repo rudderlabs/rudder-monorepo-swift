@@ -13,6 +13,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import time
 from xml.etree import ElementTree
 from xml.sax.saxutils import quoteattr
 
@@ -181,6 +182,23 @@ def clear_coverage(key, root=ROOT):
         except OSError as error:
             print(f"test ({key}) coverage: could not remove the earlier report: {error}", flush=True)
 
+def warm_up(simulator, root=ROOT, limit=600):
+    """A test's first UIScreen use waits until SpringBoard registers new processes, which can lag on a fresh simulator."""
+    run(["xcrun", "simctl", "bootstatus", simulator, "-b"], cwd=root)
+    start = time.monotonic()
+    while time.monotonic() - start < limit:
+        try:
+            subprocess.run(["xcrun", "simctl", "launch", simulator, "com.apple.Preferences"],
+                           cwd=root, check=True, capture_output=True, timeout=60)
+            subprocess.run(["xcrun", "simctl", "terminate", simulator, "com.apple.Preferences"],
+                           cwd=root, capture_output=True, timeout=60)
+            print(f"Simulator warm-up: Settings launched after {time.monotonic() - start:.0f} s", flush=True)
+            return
+        except (subprocess.CalledProcessError, subprocess.TimeoutExpired):
+            time.sleep(5)
+    print(f"Simulator warm-up: Settings did not launch in {limit} s; the tests run anyway", flush=True)
+
+
 def test(keys=None, root=ROOT, env=os.environ):
     """iOS Simulator tests per package (D22), the same command as CI's `test (<key>)` job."""
     packages = inventory(root)
@@ -194,6 +212,7 @@ def test(keys=None, root=ROOT, env=os.environ):
         raise ValueError(f"Unknown package: {', '.join(unknown)} (known: {', '.join(packages) or 'none'})")
     data = manifest(root)
     simulator = run([PICK_SIMULATOR], cwd=root)
+    warm_up(simulator, root)
     for key in keys or packages:
         clear_coverage(key, root)
         with tempfile.TemporaryDirectory(prefix=f"test-{key}-") as temp:

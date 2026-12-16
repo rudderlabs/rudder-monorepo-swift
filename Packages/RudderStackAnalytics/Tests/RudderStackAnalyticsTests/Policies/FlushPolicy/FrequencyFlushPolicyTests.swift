@@ -32,7 +32,26 @@ struct FrequencyFlushPolicyTests {
     }
     
     // MARK: - Timer Scheduling Tests
-    
+
+    @Test("given a policy that two running instances share, when both schedule, then both flush, and a cancel stops only the timer of its own instance")
+    func testSharedPolicyKeepsOneTimerPerInstance() {
+        let flushInterval = Constants.flushInterval.min
+        let policy = FrequencyFlushPolicy(flushIntervalInMillis: flushInterval)
+        let first = MockAnalytics()
+        let second = MockAnalytics()
+
+        policy.scheduleFlush(analytics: first)
+        policy.scheduleFlush(analytics: second)
+        waitForFlushInterval(flushInterval)
+
+        #expect(first.isFlushed)
+        #expect(second.isFlushed)
+        policy.cancelScheduleFlush(analytics: first)
+        #expect(policy.flushTimer(for: first) == nil)
+        #expect(policy.flushTimer(for: second)?.isValid == true)
+        policy.cancelScheduleFlush()
+    }
+
     @Test("given policy with analytics, when schedule flush is called, then timer should be created")
     func testScheduleFlushCreatesTimer() {
         let flushInterval: UInt64 = 1001
@@ -69,10 +88,13 @@ struct FrequencyFlushPolicyTests {
         let analytics = MockAnalytics()
         
         policy.scheduleFlush(analytics: analytics)
+        let firstTimer = policy.flushTimer(for: analytics)
         policy.scheduleFlush(analytics: analytics) // Multiple calls
         policy.scheduleFlush(analytics: analytics) // Should handle safely
         
         #expect(!analytics.isFlushed) // Should not be flushed immediately
+        #expect(firstTimer?.isValid == false)
+        #expect(policy.flushTimer(for: analytics)?.isValid == true)
         
         policy.cancelScheduleFlush()
     }

@@ -329,7 +329,7 @@ class EventUploaderTests {
 
         var callCount = 0
         let sourceConfigState = analytics.sourceConfigState
-        MockProvider.setupMockURLSession()
+        MockProvider.setupMockURLSession(host: host)
         MockURLProtocol.requestHandler = { request in
             guard request.httpMethod == "POST" else { return (200, nil, nil) }
             callCount += 1
@@ -341,6 +341,41 @@ class EventUploaderTests {
         #expect(outcome == .paused)
 
         #expect(callCount == 1)
+        #expect(mockStorage.batchCount == 1)
+    }
+
+    @Test("given an upload in flight or in a backoff wait, when the uploader stops, then it ends at once, sends no other request, records no failure for the stop, and keeps the batch",
+          arguments: [(holdsRequest: true, recordedFailures: 0), (holdsRequest: false, recordedFailures: 1)])
+    func testStopEndsTheUploadAtOnce(holdsRequest: Bool, recordedFailures: Int) async throws {
+        let mockEventJson = try #require(MockProvider.mockTrackEvent.jsonString)
+        await mockStorage.write(event: mockEventJson)
+        await mockStorage.rollover()
+
+        var callCount = 0
+        let heldRequest = DispatchSemaphore(value: 0)
+        defer { heldRequest.signal() }
+        let retryHeadersProvider = MockRetryHeadersProvider()
+        let channel = AsyncChannel<String>()
+        let uploader = EventUploader(analytics: analytics, uploadChannel: channel, retryHeadersProvider: retryHeadersProvider)
+        MockProvider.setupMockURLSession(host: host)
+        MockURLProtocol.requestHandler = { request in
+            guard request.httpMethod == "POST" else { return (200, nil, nil) }
+            callCount += 1
+            if holdsRequest { _ = heldRequest.wait(timeout: .now() + 10) }
+            return (statusCode: 502, data: nil, headers: nil)
+        }
+
+        uploader.start()
+        try channel.send("upload")
+        #expect(await waitUntil { callCount == 1 })
+        try await Task.sleep(nanoseconds: 200_000_000)
+        let stopStart = Date()
+        uploader.stop()
+        await uploader.waitUntilStopped()
+
+        #expect(Date().timeIntervalSince(stopStart) < 5)
+        #expect(callCount == 1)
+        #expect(retryHeadersProvider.recordFailureCallCount == recordedFailures)
         #expect(mockStorage.batchCount == 1)
     }
 

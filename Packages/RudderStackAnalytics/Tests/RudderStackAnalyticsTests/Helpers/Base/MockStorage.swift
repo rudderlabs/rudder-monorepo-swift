@@ -46,8 +46,11 @@ final class MockStorage: Storage {
     
     // MARK: - Storage Protocol
     
-    func removeAll() async {
+    func removeAllEvents() async {
         mockEventStorage.removeAll()
+    }
+
+    func removeAllValues() {
         mockKeyValueStorage.removeAll()
     }
 }

@@ -202,6 +202,21 @@ struct SessionHandlerTests {
         #expect(sessionHandler.isSessionStart)
     }
     
+    @Test("given background events are included and the instance shut down, when a queued background event arrives, then it still starts a session, and a later foreground callback changes nothing")
+    func testShutdownStopsOnlyTheLifecycleCallbacks() throws {
+        let analytics = makeAnalytics(sessionConfig: Self.includingBackgroundEvents)
+        let sessionHandler = try #require(analytics.sessionHandler)
+        analytics.shutdown()
+
+        sessionHandler.startSessionOnBackgroundEventIfNeeded()
+        #expect(sessionHandler.sessionId != nil)
+        #expect(sessionHandler.isSessionStart)
+
+        sessionHandler.updateSessionLastActivityTime(1)
+        sessionHandler.onForeground()
+        #expect(sessionHandler.lastActivityTime == 1)
+    }
+
     @Test("given background events are included, when a background event arrives, then only a timed-out session is replaced", arguments: [
         (idleTimeInMillis: UInt64(1000), isReplaced: false),
         (idleTimeInMillis: UInt64(10000), isReplaced: true)

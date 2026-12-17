@@ -183,6 +183,17 @@ class TestTargetTests(unittest.TestCase):
                              {"package": "sprig", "coveredLines": 30, "executableLines": 40})
             self.assertFalse((root / ".build/coverage/braze.json").exists())
 
+    def test_sdk_line_minimum_uses_unrounded_counts_and_requires_data(self):
+        with tempfile.TemporaryDirectory() as temp, patch("sys.stdout", new_callable=io.StringIO):
+            root = Path(temp)
+            report_coverage("swift-sdk", (75, 100), root, {})
+            with self.assertRaisesRegex(SystemExit, "below the 75% minimum"):
+                report_coverage("swift-sdk", (74999, 100000), root, {})
+            for lines in (None, (0, 0)):
+                with self.assertRaisesRegex(SystemExit, "no data"):
+                    report_coverage("swift-sdk", lines, root, {})
+            report_coverage("sprig", (1, 100), root, {})
+
     def test_report_coverage_write_errors_do_not_fail(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

@@ -35,6 +35,7 @@ COVERAGE_DIR = ".build/coverage"
 # `test` measures coverage only when this variable is "1". Instrumentation slows the tests, and several tests assert
 # timing, so ci.yml sets it on pushes to main and not on pull requests.
 COVERAGE_ENV = "PACKAGE_CI_COVERAGE"
+SWIFT_SDK_MIN_LINE_COVERAGE = 75
 
 
 def matrix(root=ROOT):
@@ -127,9 +128,11 @@ def coverage(results, package, root=ROOT):
 def report_coverage(key, lines, root=ROOT, env=os.environ):
     """Prints the package's line coverage, adds it to the job summary in CI, and writes COVERAGE_DIR/<key>.json.
 
-    Coverage is informational: a write error prints a warning and never changes the test result.
+    Summary and artifact writes are advisory. The SDK minimum uses the in-memory line counts.
     """
-    if not lines:
+    if not lines or not lines[1]:
+        if key == "swift-sdk":
+            raise SystemExit(f"test ({key}) cannot check line coverage: no data for the package target")
         print(f"test ({key}) coverage: no data for the package target", flush=True)
         return
     covered, executable = lines
@@ -147,6 +150,8 @@ def report_coverage(key, lines, root=ROOT, env=os.environ):
         path.write_text(json.dumps({"package": key, "coveredLines": covered, "executableLines": executable}) + "\n")
     except OSError as error:
         print(f"test ({key}) coverage: could not write {COVERAGE_DIR}/{key}.json: {error}", flush=True)
+    if key == "swift-sdk" and 100 * covered < SWIFT_SDK_MIN_LINE_COVERAGE * executable:
+        raise SystemExit(f"{text} is below the {SWIFT_SDK_MIN_LINE_COVERAGE}% minimum")
 
 
 def write_sonar_coverage(results, key, package, root=ROOT):

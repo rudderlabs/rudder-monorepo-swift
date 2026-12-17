@@ -35,6 +35,8 @@ A pull request runs only what it affects (`ci_plan.py --base <sha>`; try it loca
 - `LICENSE` and `release/templates/` re-export every package without tests; docs (`*.md`, `docs/`) select none.
 - `policy` runs only when `scripts/`, `release/`, `Tests/`, `.github/`, `Shared/`, `Makefile`, the root manifest or lock file, a `dependency-requirements.json`/`shared-source.json` marker or the Release Please files change. `lint` always runs.
 
+When coverage is enabled, `swift-sdk` requires at least 75% line coverage of its own sources. Missing coverage data fails the test job. Integration packages still report coverage without a minimum. Run `PACKAGE_CI_COVERAGE=1 make test PKG=swift-sdk` to check locally.
+
 Advisory job outside `ci-ok`: `sonarcloud` runs when `SONARCLOUD_ENABLED` is `true`. On pushes to `main` that schedule package tests, the test matrix runs every package and uploads XML coverage alongside each JSON summary. SonarCloud reads those reports from the same run so the main branch always gets coverage from the same commit. PR tests still run without coverage instrumentation.
 `pr-slack-summary.yml`: one Slack message per PR run, passed or failed, with the failed job names. It runs after PR Validation completes, with `main`'s workflow and scripts, never the PR's, and reads the PR and the job results from the GitHub API. It never changes a check result.
 `codeql.yml`: CodeQL for the workflows and for Swift (every package built for the iOS Simulator); advisory.

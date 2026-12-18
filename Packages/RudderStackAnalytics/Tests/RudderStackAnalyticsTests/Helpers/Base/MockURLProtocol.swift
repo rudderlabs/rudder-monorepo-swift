@@ -63,8 +63,8 @@ final class MockURLProtocol: URLProtocol {
     // MARK: - URLProtocol overrides
     
     override class func canInit(with request: URLRequest) -> Bool {
-        // Intercept all requests
-        return true
+        // Let loopback integration servers receive real traffic even if an earlier test left the mock session installed.
+        return request.url?.host != "127.0.0.1"
     }
     
     override class func canonicalRequest(for request: URLRequest) -> URLRequest {

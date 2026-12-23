@@ -141,7 +141,7 @@ extension Event {
      */
     func addToContext(info: [String: Any]) -> Event {
         var mutableSelf = self
-        mutableSelf.context = (mutableSelf.context ?? [:]) + info.mapValues { AnyCodable($0) }
+        mutableSelf.context = (mutableSelf.context ?? [:]) + info.codableWrapped
         return mutableSelf
     }
     
@@ -156,7 +156,7 @@ extension Event {
      */
     func addToIntegrations(info: [String: Any]) -> Event {
         var mutableSelf = self
-        mutableSelf.integrations = (mutableSelf.integrations ?? [:]) + info.mapValues { AnyCodable($0) }
+        mutableSelf.integrations = (mutableSelf.integrations ?? [:]) + info.codableWrapped
         return mutableSelf
     }
     

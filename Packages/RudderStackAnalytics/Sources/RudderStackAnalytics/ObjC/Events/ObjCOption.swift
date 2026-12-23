@@ -43,7 +43,7 @@ public final class ObjCOptionBuilder: NSObject {
     @objc
     @discardableResult
     public func setIntegrations(_ integrations: [String: Any]?) -> Self {
-        self.integrations = integrations?.objCSanitized
+        self.integrations = integrations
         return self
     }
 
@@ -56,7 +56,7 @@ public final class ObjCOptionBuilder: NSObject {
     @objc
     @discardableResult
     public func setCustomContext(_ customContext: [String: Any]?) -> Self {
-        self.customContext = customContext?.objCSanitized
+        self.customContext = customContext
         return self
     }
 

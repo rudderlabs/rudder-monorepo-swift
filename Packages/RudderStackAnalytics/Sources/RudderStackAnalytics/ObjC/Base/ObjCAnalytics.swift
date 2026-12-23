@@ -84,25 +84,25 @@ extension ObjCAnalytics {
     // MARK: - Track
     
     private func internalTrack(_ name: String, properties: [String: Any]?, options: RudderOption?) {
-        self.analytics.track(name: name, properties: properties?.objCSanitized, options: options)
+        self.analytics.track(name: name, properties: properties, options: options)
     }
     
     // MARK: - Screen
     
     private func internalScreen(_ name: String, category: String?, properties: [String: Any]?, options: RudderOption?) {
-        self.analytics.screen(screenName: name, category: category, properties: properties?.objCSanitized, options: options)
+        self.analytics.screen(screenName: name, category: category, properties: properties, options: options)
     }
     
     // MARK: - Group
     
     private func internalGroup(_ id: String, traits: [String: Any]?, options: RudderOption?) {
-        self.analytics.group(groupId: id, traits: traits?.objCSanitized, options: options)
+        self.analytics.group(groupId: id, traits: traits, options: options)
     }
     
     // MARK: - Identify
     
     private func internalIdentify(_ userId: String?, traits: [String: Any]?, options: RudderOption?) {
-        self.analytics.identify(userId: userId, traits: traits?.objCSanitized, options: options)
+        self.analytics.identify(userId: userId, traits: traits, options: options)
     }
     
     // MARK: - Alias

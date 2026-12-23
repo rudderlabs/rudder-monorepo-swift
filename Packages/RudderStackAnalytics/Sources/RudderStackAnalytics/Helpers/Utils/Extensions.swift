@@ -217,17 +217,26 @@ public extension Dictionary where Key == String, Value == Any {
         return try? JSONSerialization.data(withJSONObject: self.objCSanitized, options: []).jsonString
     }
 
-    /** Recursively sanitizes dictionary values to ensure JSON compatibility by converting Date, URL, NSURL, and NSNumber types */
+    /** Recursively converts the values to types that JSON can hold, and removes the values that JSON cannot hold */
     var objCSanitized: [String: Any] {
-        self.mapValues { objCSanitizeValue($0) }
+        sanitizeDictionary(self)
+    }
+}
+
+extension Dictionary where Key == String, Value == Any {
+    /** The paths of the values that `objCSanitized` removes, such as `cart.items[0].price` */
+    var pathsRemovedBySanitization: [String] {
+        var paths = [String]()
+        _ = sanitizeDictionary(self) { paths.append(String($0.dropFirst())) }
+        return paths.sorted()
     }
 }
 
 // MARK: - [String: Any]
 public extension Dictionary where Key == String, Value == Any {
-    /** A computed property that converts `[String: Any]` to `[String: AnyCodable]` */
+    /** A computed property that converts `[String: Any]` to `[String: AnyCodable]` with sanitized values */
     var codableWrapped: [String: AnyCodable] {
-        return self.mapValues { AnyCodable($0) }
+        return self.objCSanitized.mapValues { AnyCodable($0) }
     }
 }
 
@@ -249,17 +258,17 @@ public extension Array where Element == AnyCodable {
 
 // MARK: - [Any]
 public extension Array where Element == Any {
-    /** A computed property that converts `[Any]` to `[AnyCodable]` */
+    /** A computed property that converts `[Any]` to `[AnyCodable]` with sanitized values */
     var codableWrapped: [AnyCodable] {
-        self.map { AnyCodable($0) }
+        self.objCSanitized.map { AnyCodable($0) }
     }
 }
 
 // MARK: - [Any]
 public extension Array where Element == Any {
-    /** Recursively sanitizes array values to ensure JSON compatibility by converting Date, URL, NSURL, and NSNumber types */
+    /** Recursively converts the values to types that JSON can hold, and removes the values that JSON cannot hold */
     var objCSanitized: [Any] {
-        self.map { objCSanitizeValue($0) }
+        self.compactMap { objCSanitizeValue($0) }
     }
 }
 
@@ -271,11 +280,17 @@ public extension Array where Element == Any {
  - NSNumber type disambiguation (which is crucial for Objective-C interop)
  - Date → ISO8601 string conversion
  - URL/NSURL → absolute string conversion
- - Recursive processing of nested arrays and dictionaries
+ - UUID → string conversion
+ - Set → array conversion
+ - Recursive processing of nested arrays and dictionaries, with string keys
+
+ It returns `nil` for a value that JSON cannot hold, such as NaN, Data or a custom object, and calls `onRemoved` with the path of that value.
  */
-internal func objCSanitizeValue(_ value: Any) -> Any {
+internal func objCSanitizeValue(_ value: Any, onRemoved: ((String) -> Void)? = nil) -> Any? {
     switch value {
-    case let number as NSNumber:
+    case is String, is NSNull:
+        return value
+    case let number as NSNumber where number.doubleValue.isFinite:
         return sanitizeNSNumber(number)
     case let date as Date:
         return date.iso8601TimeStamp
@@ -283,13 +298,29 @@ internal func objCSanitizeValue(_ value: Any) -> Any {
         return url.absoluteString
     case let nsurl as NSURL:
         return nsurl.absoluteString ?? ""
+    case let uuid as UUID:
+        return uuid.uuidString
     case let array as [Any]:
-        return array.objCSanitized
-    case let dict as [String: Any]:
-        return dict.objCSanitized
+        return array.enumerated().compactMap { index, item in
+            objCSanitizeValue(item) { onRemoved?("[\(index)]\($0)") }
+        }
+    case let dict as [AnyHashable: Any]:
+        return sanitizeDictionary(dict, onRemoved: onRemoved)
+    case let set as Set<AnyHashable>:
+        return objCSanitizeValue(set.map(\.base), onRemoved: onRemoved)
     default:
-        return value
+        onRemoved?("")
+        return nil
     }
+}
+
+private func sanitizeDictionary(_ dict: [AnyHashable: Any], onRemoved: ((String) -> Void)? = nil) -> [String: Any] {
+    var sanitized = [String: Any]()
+    for (key, value) in dict {
+        let name = key.base as? String ?? "\(key.base)"
+        sanitized[name] = objCSanitizeValue(value) { onRemoved?(".\(name)\($0)") }
+    }
+    return sanitized
 }
 
 /**
@@ -302,10 +333,15 @@ private func sanitizeNSNumber(_ number: NSNumber) -> Any {
     let objCType = String(cString: number.objCType)
     
     switch objCType {
-    case "c", "C": // Bool (char/unsigned char when used for BOOL)
-        return number.boolValue
-    case "s", "S", "i", "I", "l", "L", "q", "Q": // All integer types
-        return number.intValue
+    case "c", "C": // Bool or an 8-bit integer
+        return CFGetTypeID(number) == CFBooleanGetTypeID() ? number.boolValue : number.intValue
+    case "Q": // Unsigned 64-bit integer
+        let exactInt: Any? = Int(exactly: number.uint64Value)
+        return exactInt ?? number.uint64Value
+    case "s", "S", "i", "I", "l", "L", "q": // All other integer types
+        // Int has 32 bits on some Apple Watch models.
+        let exactInt: Any? = Int(exactly: number.int64Value)
+        return exactInt ?? number.doubleValue
     case "f": // Float (32-bit)
         // Convert through string to maintain precision consistency
         let stringValue = String(describing: number.floatValue)

@@ -184,6 +184,7 @@ extension Analytics {
     public func track(name: String, properties: Properties? = nil, options: RudderOption? = nil) {
         guard self.isAnalyticsActive, self.isSourceEnabled else { return }
         
+        self.warnAboutRemovedValues(in: properties, of: "properties")
         let event = TrackEvent(event: name, properties: properties, options: options, userIdentity: self.userIdentityState.value)
         self.process(event: event)
     }
@@ -200,6 +201,7 @@ extension Analytics {
     public func screen(screenName: String, category: String? = nil, properties: Properties? = nil, options: RudderOption? = nil) {
         guard self.isAnalyticsActive, self.isSourceEnabled else { return }
         
+        self.warnAboutRemovedValues(in: properties, of: "properties")
         let event = ScreenEvent(screenName: screenName, category: category, properties: properties, options: options, userIdentity: self.userIdentityState.value)
         self.process(event: event)
     }
@@ -215,6 +217,7 @@ extension Analytics {
     public func group(groupId: String, traits: Traits? = nil, options: RudderOption? = nil) {
         guard self.isAnalyticsActive, self.isSourceEnabled else { return }
         
+        self.warnAboutRemovedValues(in: traits, of: "traits")
         let event = GroupEvent(groupId: groupId, traits: traits, options: options, userIdentity: self.userIdentityState.value)
         self.process(event: event)
     }
@@ -236,7 +239,8 @@ extension Analytics {
             reset()
         }
         
-        self.userIdentityState.dispatch(action: SetUserIdAndTraitsAction(userId: userId ?? "", traits: traits ?? Traits(), storage: self.storage))
+        self.warnAboutRemovedValues(in: traits, of: "traits")
+        self.userIdentityState.dispatch(action: SetUserIdAndTraitsAction(userId: userId ?? "", traits: traits?.objCSanitized ?? Traits(), storage: self.storage))
         self.userIdentityState.value.storeUserIdAndTraits(self.storage)
         
         guard self.isSourceEnabled else { return }
@@ -491,6 +495,9 @@ extension Analytics {
      - Parameter event: The event to be processed.
      */
     private func process(event: Event) {
+        self.warnAboutRemovedValues(in: event.options?.customContext, of: "custom context")
+        self.warnAboutRemovedValues(in: event.options?.integrations, of: "integrations")
+
         // Captured here rather than in the plugin chain: this runs synchronously on the caller's thread, so it records the state in force when the event was created, not when it was later dequeued.
         var event = event
         if var carrier = event as? CreationStateCapturing {
@@ -506,6 +513,11 @@ extension Analytics {
         }
     }
     
+    private func warnAboutRemovedValues(in data: [String: Any]?, of source: String) {
+        guard let paths = data?.pathsRemovedBySanitization, !paths.isEmpty else { return }
+        logger.warn(log: "Analytics: Removed values that JSON cannot hold from the \(source): \(paths.joined(separator: ", "))")
+    }
+
     /**
      Persists the current `anonymousId` to the storage.
      

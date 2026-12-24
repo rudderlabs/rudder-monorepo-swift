@@ -104,11 +104,25 @@ final class UnsupportedValueTests {
         #if !((os(macOS) || targetEnvironment(macCatalyst)) && arch(x86_64))
         numbers += [(Float16(2.5), "2.5"), (Float16(0.1), "0.1")]
         #endif
+        #if os(macOS) && arch(x86_64)
+        numbers += [(Float80(9007199254740993), "9007199254740993"), (Float80(0.5), "0.5"), (Float80(Double.greatestFiniteMagnitude), "1.7976931348623157e+308")]
+        #endif
         if #available(iOS 18, macOS 15, tvOS 18, watchOS 11, *) {
             numbers += [(Int128(3), "3"), (Int128.min, "-170141183460469231731687303715884105728"), (UInt128.max, "340282366920938463463374607431768211455")]
         }
         return numbers
     }
+
+    #if os(macOS) && arch(x86_64)
+    @Test("when no JSON number type holds the exact Float80, then only that value is removed", arguments: [
+        Float80.greatestFiniteMagnitude, -.greatestFiniteMagnitude, .leastNonzeroMagnitude, Float80(Double.greatestFiniteMagnitude).nextDown, .nan, .infinity
+    ])
+    func removesFloat80ThatJSONCannotHold(value: Float80) {
+        let properties: [String: Any] = ["bad": value, "good": 1]
+        #expect(properties.pathsRemovedBySanitization == ["bad"])
+        #expect(TrackEvent(event: "track", properties: properties).properties?.dictionary == ["good": AnyCodable(1)])
+    }
+    #endif
 
     @Test("when the app changes a collection after the Objective-C option is built, then the event keeps the original values")
     func objCOptionKeepsOriginalValues() async throws {

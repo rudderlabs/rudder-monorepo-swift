@@ -294,10 +294,6 @@ internal func objCSanitizeValue(_ value: Any, onRemoved: ((String) -> Void)? = n
         return sanitizeDecimal(number.decimalValue)
     case let number as NSNumber where number.doubleValue.isFinite:
         return sanitizeNSNumber(number)
-    case let integer as any BinaryInteger: // Not bridged to NSNumber, such as Int128
-        return Int(exactly: integer) ?? Decimal(string: "\(integer)").map(sanitizeDecimal)
-    case let float as any BinaryFloatingPoint where float.isFinite: // Not bridged to NSNumber, such as Float16
-        return Double("\(float)")
     case let date as Date:
         return date.iso8601TimeStamp
     case let url as URL:
@@ -315,9 +311,28 @@ internal func objCSanitizeValue(_ value: Any, onRemoved: ((String) -> Void)? = n
     case let set as Set<AnyHashable>:
         return objCSanitizeValue(set.map(\.base), onRemoved: onRemoved)
     default:
+        if let number = sanitizeUnbridgedNumber(value) { return number }
         onRemoved?("")
         return nil
     }
+}
+
+/** Converts a number type that Swift does not bridge to NSNumber, such as Int128 or Float16. Returns `nil` when no JSON number type holds the exact value. */
+private func sanitizeUnbridgedNumber(_ value: Any) -> Any? {
+    switch value {
+    case let integer as any BinaryInteger:
+        guard let decimal = Decimal(string: "\(integer)"), "\(decimal)" == "\(integer)" else { return nil }
+        return Int(exactly: integer) ?? sanitizeDecimal(decimal)
+    case let float as any (BinaryFloatingPoint & LosslessStringConvertible) where float.isFinite:
+        return sanitizeFloat(float)
+    default:
+        return nil
+    }
+}
+
+private func sanitizeFloat<Number: BinaryFloatingPoint & LosslessStringConvertible>(_ float: Number) -> Any? {
+    if let decimal = Decimal(string: "\(float)"), Number("\(decimal)") == float { return sanitizeDecimal(decimal) }
+    return Double(exactly: float)
 }
 
 private func sanitizeDictionary(_ dict: [AnyHashable: Any], onRemoved: ((String) -> Void)? = nil) -> [String: Any] {

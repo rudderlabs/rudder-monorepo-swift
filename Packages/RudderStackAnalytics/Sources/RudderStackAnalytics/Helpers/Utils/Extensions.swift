@@ -290,8 +290,14 @@ internal func objCSanitizeValue(_ value: Any, onRemoved: ((String) -> Void)? = n
     switch value {
     case is String, is NSNull:
         return value
+    case let number as NSDecimalNumber where number.decimalValue.isFinite:
+        return sanitizeDecimal(number.decimalValue)
     case let number as NSNumber where number.doubleValue.isFinite:
         return sanitizeNSNumber(number)
+    case let integer as any BinaryInteger: // Not bridged to NSNumber, such as Int128
+        return Int(exactly: integer) ?? Decimal(string: "\(integer)").map(sanitizeDecimal)
+    case let float as any BinaryFloatingPoint where float.isFinite: // Not bridged to NSNumber, such as Float16
+        return Double("\(float)")
     case let date as Date:
         return date.iso8601TimeStamp
     case let url as URL:
@@ -341,7 +347,7 @@ private func sanitizeNSNumber(_ number: NSNumber) -> Any {
     case "s", "S", "i", "I", "l", "L", "q": // All other integer types
         // Int has 32 bits on some Apple Watch models.
         let exactInt: Any? = Int(exactly: number.int64Value)
-        return exactInt ?? number.doubleValue
+        return exactInt ?? sanitizeDecimal(Decimal(number.int64Value))
     case "f": // Float (32-bit)
         // Convert through string to maintain precision consistency
         let stringValue = String(describing: number.floatValue)
@@ -352,6 +358,12 @@ private func sanitizeNSNumber(_ number: NSNumber) -> Any {
         // For unknown types, return the original NSNumber
         return number
     }
+}
+
+/** Returns a `Double` when it holds the exact decimal, because integrations read a `Double`. */
+private func sanitizeDecimal(_ decimal: Decimal) -> Any {
+    guard let double = Double("\(decimal)"), Decimal(string: "\(double)") == decimal else { return NSDecimalNumber(decimal: decimal) }
+    return double
 }
 
 // MARK: - Data

@@ -17,6 +17,8 @@ public final class ObjCOptionBuilder: NSObject {
     private var integrations: [String: Any]?
     private var customContext: [String: Any]?
     private var externalIds: [ExternalId]?
+    private var removedIntegrationPaths = [String]()
+    private var removedContextPaths = [String]()
 
     /**
      Initializes a new builder.
@@ -31,7 +33,10 @@ public final class ObjCOptionBuilder: NSObject {
      */
     @objc
     public func build() -> RudderOption {
-        return RudderOption(integrations: integrations, customContext: customContext, externalIds: externalIds)
+        let option = RudderOption(integrations: integrations, customContext: customContext, externalIds: externalIds)
+        option.removedIntegrationPaths = removedIntegrationPaths
+        option.removedContextPaths = removedContextPaths
+        return option
     }
 
     /**
@@ -43,7 +48,8 @@ public final class ObjCOptionBuilder: NSObject {
     @objc
     @discardableResult
     public func setIntegrations(_ integrations: [String: Any]?) -> Self {
-        self.integrations = integrations
+        self.integrations = integrations?.objCSanitized
+        self.removedIntegrationPaths = integrations?.pathsRemovedBySanitization ?? []
         return self
     }
 
@@ -56,7 +62,8 @@ public final class ObjCOptionBuilder: NSObject {
     @objc
     @discardableResult
     public func setCustomContext(_ customContext: [String: Any]?) -> Self {
-        self.customContext = customContext
+        self.customContext = customContext?.objCSanitized
+        self.removedContextPaths = customContext?.pathsRemovedBySanitization ?? []
         return self
     }
 

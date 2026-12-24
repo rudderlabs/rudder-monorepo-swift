@@ -87,6 +87,48 @@ final class UnsupportedValueTests {
         analytics.shutdown()
     }
 
+    @Test("when a value is a finite number of any Swift type, then the event and the restored traits hold the exact number", arguments: exactNumbers)
+    func keepsExactNumbers(value: Any, json: String) throws {
+        let encoder = JSONEncoder()
+        #expect(String(data: try encoder.encode(["v": value].codableWrapped), encoding: .utf8) == "{\"v\":\(json)}")
+        let restored = try #require(["v": value].jsonString?.toDictionary)
+        #expect(String(data: try encoder.encode(restored.codableWrapped), encoding: .utf8) == "{\"v\":\(json)}")
+    }
+
+    private static var exactNumbers: [(Any, String)] {
+        var numbers: [(Any, String)] = [
+            (Decimal(string: "19.99")!, "19.99"), (NSDecimalNumber(string: "19.99"), "19.99"),
+            (Decimal(string: "9007199254740993")!, "9007199254740993"), (Decimal(string: "0.12345678901234567891")!, "0.12345678901234567891"),
+            (Decimal(1), "1"), (Float(0.1), "0.1"), (Int64.min, "-9223372036854775808"), (UInt64.max, "18446744073709551615")
+        ]
+        #if !((os(macOS) || targetEnvironment(macCatalyst)) && arch(x86_64))
+        numbers += [(Float16(2.5), "2.5"), (Float16(0.1), "0.1")]
+        #endif
+        if #available(iOS 18, macOS 15, tvOS 18, watchOS 11, *) {
+            numbers += [(Int128(3), "3"), (Int128.min, "-170141183460469231731687303715884105728"), (UInt128.max, "340282366920938463463374607431768211455")]
+        }
+        return numbers
+    }
+
+    @Test("when the app changes a collection after the Objective-C option is built, then the event keeps the original values")
+    func objCOptionKeepsOriginalValues() async throws {
+        let list = NSMutableArray(array: ["original", Double.nan])
+        let settings = NSMutableDictionary(dictionary: ["mode": "original"])
+        let option = ObjCOptionBuilder().setCustomContext(["list": list]).setIntegrations(["Custom": settings]).build()
+        let analytics = MockProvider.createMockAnalytics(trackApplicationLifecycleEvents: false)
+        let plugin = MockEventCapturePlugin()
+        analytics.add(plugin: plugin)
+
+        list.add("changed")
+        settings["mode"] = "changed"
+        ObjCAnalytics(analytics: analytics).track("first", options: option)
+
+        let event = try #require(await plugin.waitForEvents(TrackEvent.self).first)
+        #expect(event.context?.rawDictionary["list"] as? [String] == ["original"])
+        #expect(event.integrations?.rawDictionary["Custom"] as? [String: String] == ["mode": "original"])
+        analytics.shutdown()
+    }
+
     private func send(_ call: Call, with api: API, to analytics: Analytics) {
         let input = Self.input
         let objC = ObjCAnalytics(analytics: analytics)

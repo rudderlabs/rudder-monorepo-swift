@@ -495,8 +495,10 @@ extension Analytics {
      - Parameter event: The event to be processed.
      */
     private func process(event: Event) {
-        self.warnAboutRemovedValues(in: event.options?.customContext, of: "custom context")
-        self.warnAboutRemovedValues(in: event.options?.integrations, of: "integrations")
+        if let options = event.options {
+            self.warnAboutRemovedValues(in: options.customContext, of: "custom context", removedEarlier: options.removedContextPaths)
+            self.warnAboutRemovedValues(in: options.integrations, of: "integrations", removedEarlier: options.removedIntegrationPaths)
+        }
 
         // Captured here rather than in the plugin chain: this runs synchronously on the caller's thread, so it records the state in force when the event was created, not when it was later dequeued.
         var event = event
@@ -513,8 +515,9 @@ extension Analytics {
         }
     }
     
-    private func warnAboutRemovedValues(in data: [String: Any]?, of source: String) {
-        guard let paths = data?.pathsRemovedBySanitization, !paths.isEmpty else { return }
+    private func warnAboutRemovedValues(in data: [String: Any]?, of source: String, removedEarlier: [String] = []) {
+        let paths = removedEarlier + (data?.pathsRemovedBySanitization ?? [])
+        guard !paths.isEmpty else { return }
         logger.warn(log: "Analytics: Removed values that JSON cannot hold from the \(source): \(paths.joined(separator: ", "))")
     }
 

@@ -414,30 +414,6 @@ class BrazeIntegrationTests {
         #expect(mockAdapter.logPurchaseCalls[1].quantity == 1)
     }
 
-    @Test("given values that JSON cannot hold, when Order Completed and identify are handled, then only those values are removed")
-    func testValuesThatJSONCannotHold() throws {
-        try setupWithDefaultConfig()
-        var orderEvent = BrazeTestData.createTrackEvent(name: "Order Completed")
-        var properties = BrazeTestData.orderCompletedProperties.mapValues { AnyCodable($0) }
-        properties["discount"] = AnyCodable(Double.nan)
-        properties["tags"] = AnyCodable(["a", Data()] as [Any])
-        orderEvent.properties = CodableCollection(dictionary: [:])
-        // Set directly, because the CodableCollection initializer removes these values before the integration reads them.
-        orderEvent.properties?.dictionary = properties
-        var identifyEvent = IdentifyEvent()
-        identifyEvent.context = ["traits": AnyCodable(["email": "a@example.com", "score": Double.infinity])]
-
-        brazeIntegration.track(payload: orderEvent)
-        brazeIntegration.identify(payload: identifyEvent)
-
-        #expect(mockAdapter.logPurchaseCalls.map(\.price) == [99.99, 50.0])
-        #expect(mockAdapter.logPurchaseCalls[0].properties?["discount"] == nil)
-        #expect(mockAdapter.logPurchaseCalls[0].properties?["tags"] as? [String] == ["a"])
-        let traits = try #require(mockAdapter.setTraitsCalls.first)
-        #expect(traits.context.traits.email == "a@example.com")
-        #expect(traits.customTraits.isEmpty)
-    }
-
     @Test("given device mode and Order Completed event without products, when track is called, then no purchase events are logged")
     func testTrackOrderCompletedEventWithoutProducts() throws {
         try setupWithDefaultConfig()

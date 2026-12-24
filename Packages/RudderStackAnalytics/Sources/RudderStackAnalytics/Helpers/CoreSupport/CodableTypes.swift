@@ -126,6 +126,8 @@ public struct AnyCodable: Codable {
 
         if value is NSNull {
             try container.encodeNil()
+        } else if let decimalValue = (value as? NSDecimalNumber)?.decimalValue, decimalValue.isFinite {
+            try container.encode(decimalValue)
         } else if let intValue = value as? Int {
             try container.encode(intValue)
         } else if let intValue = value as? UInt64 {

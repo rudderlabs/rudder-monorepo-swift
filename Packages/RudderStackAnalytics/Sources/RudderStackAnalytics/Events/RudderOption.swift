@@ -31,6 +31,12 @@ public class RudderOption: NSObject {
     
     /// An array of external IDs associated with the event payload.
     @objc internal(set) public var externalIds: [ExternalId]?
+
+    /// The paths of the values that the Objective-C builder removed from `integrations`.
+    var removedIntegrationPaths = [String]()
+
+    /// The paths of the values that the Objective-C builder removed from `customContext`.
+    var removedContextPaths = [String]()
     
     /**
      Initializes a new instance of `RudderOption`.

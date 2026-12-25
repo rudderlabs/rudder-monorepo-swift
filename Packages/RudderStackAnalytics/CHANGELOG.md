@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.3.2](https://github.com/rudderlabs/rudder-monorepo-swift/compare/swift-sdk-2.3.1...swift-sdk-2.3.2) (2026-12-25)
+
+
+### Bug Fixes
+
+* keep events that hold values JSON cannot hold ([#110](https://github.com/rudderlabs/rudder-monorepo-swift/issues/110)) ([ce74b31](https://github.com/rudderlabs/rudder-monorepo-swift/commit/ce74b31ed0c4bccce6e7b7bc9a15898b5b14d32c))
+
 ## [2.3.1](https://github.com/rudderlabs/rudder-monorepo-swift/compare/swift-sdk-2.3.0...swift-sdk-2.3.1) (2026-12-16)
 
 

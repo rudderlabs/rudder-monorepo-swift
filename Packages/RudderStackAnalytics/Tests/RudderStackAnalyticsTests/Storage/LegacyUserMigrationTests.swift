@@ -5,7 +5,6 @@
 
 import Foundation
 import Testing
-import UIKit
 @testable import RudderStackAnalytics
 
 @Suite("LegacyUserMigration Tests")
@@ -81,8 +80,8 @@ class LegacyUserMigrationTests {
         try saveV2User()
 
         #expect(migrate(collectDeviceId: collectDeviceId).userId == "user-2")
-        let vendorId = try #require(UIDevice.current.identifierForVendor?.uuidString.lowercased())
-        #expect(storage.read(key: keys.anonymousId) == (collectDeviceId ? vendorId : nil))
+        let deviceId = try #require(DeviceInfoPlugin.deviceId)
+        #expect(storage.read(key: keys.anonymousId) == (collectDeviceId ? deviceId : nil))
     }
 
     @Test("given data of both legacy lines, when the migration runs, then the line that ran last wins", arguments: [(1, 2, "user-2"), (2, 1, "user-1")])

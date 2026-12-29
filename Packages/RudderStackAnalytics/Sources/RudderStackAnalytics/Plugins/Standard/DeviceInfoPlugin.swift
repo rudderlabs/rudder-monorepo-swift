@@ -37,27 +37,37 @@ final class DeviceInfoPlugin: Plugin {
 
 extension DeviceInfoPlugin {
     
+    static var deviceId: String? {
+#if os(iOS) || os(tvOS)
+        UIDevice.current.identifierForVendor?.uuidString.lowercased()
+#elseif os(macOS)
+        macAddress("en0")
+#elseif os(watchOS)
+        WKInterfaceDevice.current().identifierForVendor?.uuidString.lowercased()
+#else
+        nil
+#endif
+    }
+
     var preparedDeviceInfo: [String: Any] {
         var deviceInfo = [String: Any]()
         
 #if os(iOS) || os(tvOS)
         let device = UIDevice.current
-        deviceInfo["id"] = self.collectDeviceId ? device.identifierForVendor?.uuidString.lowercased() : nil
         deviceInfo["name"] = device.name
         deviceInfo["type"] = device.systemName
 
 #elseif os(macOS)
         let device = Host.current()
-        deviceInfo["id"] = self.collectDeviceId ? self.macAddress("en0") : nil
         deviceInfo["name"] = device.localizedName ?? "Mac"
         deviceInfo["type"] = "macOS"
         
 #elseif os(watchOS)
         let device = WKInterfaceDevice.current()
-        deviceInfo["id"] = self.collectDeviceId ? device.identifierForVendor?.uuidString.lowercased() : nil
         deviceInfo["name"] = device.name
         deviceInfo["type"] = "watchOS"
 #endif
+        deviceInfo["id"] = self.collectDeviceId ? Self.deviceId : nil
         deviceInfo["manufacturer"] = "Apple"
         deviceInfo["model"] = self.deviceModelIdentifier
         
@@ -78,7 +88,7 @@ extension DeviceInfoPlugin {
 
 #if os(macOS)
 extension DeviceInfoPlugin {
-    private func macAddress(_ bsd: String) -> String? {
+    private static func macAddress(_ bsd: String) -> String? {
         let macAddressLength = 6
         let separator = ":"
         let mibSize = 6

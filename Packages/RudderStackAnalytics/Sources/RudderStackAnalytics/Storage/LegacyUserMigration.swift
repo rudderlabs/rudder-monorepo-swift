@@ -5,17 +5,17 @@
 
 import Foundation
 
-#if os(iOS) || os(tvOS)
-import UIKit
-#elseif os(watchOS)
-import WatchKit
-#endif
-
 // MARK: - LegacyUserMigration
 /// Copies the user of the legacy SDK (`rudder-sdk-ios`) to the store of the write key that the legacy SDK used.
 enum LegacyUserMigration {
 
+    private static let lock = NSLock()
+
     static func run(_ configuration: Configuration, storage: KeyValueStorage, defaults: UserDefaults = .standard) {
+        // A second instance for the same write key must not overwrite newer values of the first one.
+        lock.lock()
+        defer { lock.unlock() }
+
         let logger = configuration.logger
         let storedAnonymousId: String? = storage.read(key: Constants.storageKeys.anonymousId)
         guard storedAnonymousId == nil, let user = LegacyUser.latest(in: defaults) else { return }
@@ -41,7 +41,7 @@ enum LegacyUserMigration {
             storage.write(value: user.appBuild.flatMap { Int($0) } ?? 0, key: Constants.storageKeys.appBuild)
         }
         // Last, because it marks the migration as done. Without device ID collection, the anonymous ID must not be the device ID.
-        if let anonymousId = user.anonymousId, configuration.collectDeviceId || anonymousId != LegacyUser.vendorId {
+        if let anonymousId = user.anonymousId, configuration.collectDeviceId || anonymousId != DeviceInfoPlugin.deviceId {
             storage.write(value: anonymousId, key: Constants.storageKeys.anonymousId)
         }
         logger.info(log: "LegacyUserMigration: The user of the legacy SDK moved to this SDK.")
@@ -98,7 +98,7 @@ private struct LegacyUser {
         )
     }
 
-    /// The 2.x line used the vendor ID as the anonymous ID, and did not store it.
+    /// The 2.x line used the device ID as the anonymous ID, and did not store it.
     private static func fromV2(_ defaults: UserDefaults) -> LegacyUser? {
         let markers = ["rs_application_version_key", "rs_server_last_updated", "rs_user_id"]
         guard markers.contains(where: { defaults.object(forKey: $0) != nil }) else { return nil }
@@ -110,7 +110,7 @@ private struct LegacyUser {
         }
 
         return LegacyUser(
-            anonymousId: vendorId,
+            anonymousId: DeviceInfoPlugin.deviceId,
             userId: defaults.string(forKey: "rs_user_id"),
             traits: traits ?? [:],
             appVersion: defaults.string(forKey: "rs_application_version_key"),
@@ -124,14 +124,4 @@ private struct LegacyUser {
     private static let archivedTraitClasses: [AnyClass] = [
         NSDictionary.self, NSArray.self, NSSet.self, NSString.self, NSNumber.self, NSNull.self, NSDate.self, NSURL.self, NSUUID.self
     ]
-
-    static var vendorId: String? {
-        #if os(iOS) || os(tvOS)
-        UIDevice.current.identifierForVendor?.uuidString.lowercased()
-        #elseif os(watchOS)
-        WKInterfaceDevice.current().identifierForVendor?.uuidString.lowercased()
-        #else
-        nil
-        #endif
-    }
 }

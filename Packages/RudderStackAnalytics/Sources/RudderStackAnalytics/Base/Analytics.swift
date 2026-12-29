@@ -103,6 +103,7 @@ public class Analytics {
         self.storage = configuration.storage
         self.processEventChannel = AsyncChannel()
 
+        LegacyUserMigration.run(configuration, storage: configuration.storage)
         self.userIdentityState = createState(initialState: UserIdentity.initializeState(configuration.storage))
         self.sourceConfigState = createState(initialState: SourceConfig.initialState())
 

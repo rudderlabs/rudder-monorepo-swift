@@ -1,0 +1,137 @@
+//
+//  LegacyUserMigration.swift
+//  RudderStackAnalytics
+//
+
+import Foundation
+
+#if os(iOS) || os(tvOS)
+import UIKit
+#elseif os(watchOS)
+import WatchKit
+#endif
+
+// MARK: - LegacyUserMigration
+/// Copies the user of the legacy SDK (`rudder-sdk-ios`) to the store of the write key that the legacy SDK used.
+enum LegacyUserMigration {
+
+    static func run(_ configuration: Configuration, storage: KeyValueStorage, defaults: UserDefaults = .standard) {
+        let logger = configuration.logger
+        let storedAnonymousId: String? = storage.read(key: Constants.storageKeys.anonymousId)
+        guard storedAnonymousId == nil, let user = LegacyUser.latest(in: defaults) else { return }
+
+        guard !user.optedOut else {
+            logger.info(log: "LegacyUserMigration: The user of the legacy SDK opted out, so the user does not move.")
+            return
+        }
+        guard user.writeKey == nil || user.writeKey == configuration.writeKey else {
+            logger.info(log: "LegacyUserMigration: The legacy SDK used a different write key, so its user does not move to this one.")
+            return
+        }
+
+        if let userId = user.userId {
+            storage.write(value: userId, key: Constants.storageKeys.userId)
+        }
+        if !user.traits.isEmpty, let traits = user.traits.jsonString {
+            storage.write(value: traits, key: Constants.storageKeys.traits)
+        }
+        if let appVersion = user.appVersion {
+            storage.write(value: appVersion, key: Constants.storageKeys.appVersion)
+            // This SDK also reads a build that is not a whole number as 0.
+            storage.write(value: user.appBuild.flatMap { Int($0) } ?? 0, key: Constants.storageKeys.appBuild)
+        }
+        // Last, because it marks the migration as done. Without device ID collection, the anonymous ID must not be the device ID.
+        if let anonymousId = user.anonymousId, configuration.collectDeviceId || anonymousId != LegacyUser.vendorId {
+            storage.write(value: anonymousId, key: Constants.storageKeys.anonymousId)
+        }
+        logger.info(log: "LegacyUserMigration: The user of the legacy SDK moved to this SDK.")
+    }
+}
+
+// MARK: - LegacyUser
+
+private struct LegacyUser {
+    var anonymousId: String?
+    var userId: String?
+    var traits: [String: Any]
+    var appVersion: String?
+    var appBuild: String?
+    var optedOut: Bool
+    var writeKey: String?
+    var savedAt: Int
+
+    /// An app can hold the data of both legacy lines, when it moved from one to the other.
+    static func latest(in defaults: UserDefaults) -> LegacyUser? {
+        [fromV1(defaults), fromV2(defaults)].compactMap { $0 }.max { $0.savedAt < $1.savedAt }
+    }
+
+    /// The 1.x line kept each value in the user defaults and in a plist, and read the plist only for a missing value.
+    private static func fromV1(_ defaults: UserDefaults) -> LegacyUser? {
+        #if os(tvOS)
+        let directory = FileManager.SearchPathDirectory.cachesDirectory
+        #else
+        let directory = FileManager.SearchPathDirectory.libraryDirectory
+        #endif
+        let plist = FileManager.default.urls(for: directory, in: .userDomainMask).first
+            .flatMap { NSDictionary(contentsOf: $0.appendingPathComponent("rsDefaultsPersistence.plist")) }
+        let read = { (key: String) in defaults.object(forKey: key) ?? plist?[key] }
+
+        guard let anonymousId = read("rl_anonymous_id") as? String else { return nil }
+        var traits = (read("rl_traits") as? String)?.toDictionary ?? [:]
+        traits["anonymousId"] = nil
+        let userId = traits.removeValue(forKey: "userId") as? String
+        // `alias` stored the user ID as `id` too. Any other `id` is a trait of the app.
+        if let userId, traits["id"] as? String == userId {
+            traits["id"] = nil
+        }
+        let source = (read("rl_server_config") as? String)?.toDictionary?["source"] as? [String: Any]
+
+        return LegacyUser(
+            anonymousId: anonymousId,
+            userId: userId,
+            traits: traits,
+            appVersion: read("rl_application_version_key") as? String,
+            appBuild: read("rl_application_build_key") as? String,
+            optedOut: read("rl_opt_status") as? Bool ?? false,
+            writeKey: source?["writeKey"] as? String,
+            savedAt: read("rl_server_last_updated") as? Int ?? 0
+        )
+    }
+
+    /// The 2.x line used the vendor ID as the anonymous ID, and did not store it.
+    private static func fromV2(_ defaults: UserDefaults) -> LegacyUser? {
+        let markers = ["rs_application_version_key", "rs_server_last_updated", "rs_user_id"]
+        guard markers.contains(where: { defaults.object(forKey: $0) != nil }) else { return nil }
+        let traits = defaults.data(forKey: "rs_traits").flatMap {
+            try? NSKeyedUnarchiver.unarchivedObject(ofClasses: archivedTraitClasses, from: $0) as? [String: Any]
+        }
+        let config = defaults.data(forKey: "rs_server_config").flatMap {
+            try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any]
+        }
+
+        return LegacyUser(
+            anonymousId: vendorId,
+            userId: defaults.string(forKey: "rs_user_id"),
+            traits: traits ?? [:],
+            appVersion: defaults.string(forKey: "rs_application_version_key"),
+            appBuild: defaults.string(forKey: "rs_application_build_key"),
+            optedOut: defaults.bool(forKey: "rs_opt_status"),
+            writeKey: (config?["source"] as? [String: Any])?["writeKey"] as? String,
+            savedAt: defaults.integer(forKey: "rs_server_last_updated")
+        )
+    }
+
+    private static let archivedTraitClasses: [AnyClass] = [
+        NSDictionary.self, NSArray.self, NSSet.self, NSString.self, NSNumber.self, NSNull.self, NSDate.self, NSURL.self, NSUUID.self
+    ]
+
+    static var vendorId: String? {
+        #if os(iOS) || os(tvOS)
+        UIDevice.current.identifierForVendor?.uuidString.lowercased()
+        #elseif os(watchOS)
+        WKInterfaceDevice.current().identifierForVendor?.uuidString.lowercased()
+        #else
+        nil
+        #endif
+    }
+}

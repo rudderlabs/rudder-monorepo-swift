@@ -82,6 +82,7 @@ class LegacyUserMigrationTests {
         #expect(migrate(collectDeviceId: collectDeviceId).userId == "user-2")
         let deviceId = try #require(DeviceInfoPlugin.deviceId)
         #expect(storage.read(key: keys.anonymousId) == (collectDeviceId ? deviceId : nil))
+        #expect(storage.writtenKeys.contains(keys.anonymousId) == collectDeviceId)
     }
 
     @Test("given data of both legacy lines, when the migration runs, then the line that ran last wins", arguments: [(1, 2, "user-2"), (2, 1, "user-1")])
@@ -100,6 +101,49 @@ class LegacyUserMigrationTests {
         legacy.set(optOutTime, forKey: "rl_opt_out_time")
 
         #expect(migrate().userId == (moves ? "user-2" : ""))
+    }
+
+    @Test("given an opt-out without a time, when the other line has a newer config, then only a user of another write key moves", arguments: [("key-1", ""), ("key-2", "user-1")])
+    func undatedOptOut(optedOutWriteKey: String, expected: String) throws {
+        saveV1User(savedAt: 200)
+        try saveV2User(savedAt: 100)
+        legacy.set(try PropertyListEncoder().encode(["source": ["writeKey": optedOutWriteKey]]), forKey: "rs_server_config")
+        legacy.set(true, forKey: "rs_opt_status")
+
+        #expect(migrate().userId == expected)
+    }
+
+    @Test("given a 2.x opt-out without any other 2.x data, when the migration runs, then the 1.x user does not move")
+    func optOutBeforeFirstConfig() {
+        saveV1User()
+        legacy.set(true, forKey: "rs_opt_status")
+
+        #expect(migrate().userId.isEmpty)
+    }
+
+    @Test("given a running instance with the device ID, when a second one without device ID collection is refused, then the saved ID stays")
+    func refusedInstance() async throws {
+        let deviceId = try #require(DeviceInfoPlugin.deviceId)
+        let store = MockStorage()
+        store.write(value: deviceId, key: keys.anonymousId)
+        func start(collectDeviceId: Bool) -> Analytics {
+            let configuration = MockProvider.createMockConfiguration(writeKey: "legacy-refused-key", storage: store)
+            configuration.trackApplicationLifecycleEvents = false
+            configuration.collectDeviceId = collectDeviceId
+            return Analytics(configuration: configuration)
+        }
+
+        let running = start(collectDeviceId: true)
+        #expect(start(collectDeviceId: false).isAnalyticsShutdown)
+        #expect(store.read(key: keys.anonymousId) == deviceId)
+
+        running.shutdown()
+        let restarted = start(collectDeviceId: false)
+        #expect(restarted.anonymousId != nil)
+        #expect(restarted.anonymousId != deviceId)
+        #expect(store.read(key: keys.anonymousId) == restarted.anonymousId)
+        restarted.shutdown()
+        await restarted.storeClosed.wait()
     }
 
     @Test("given a version before 1.7, when the migration runs, then the app version moves from its old key")

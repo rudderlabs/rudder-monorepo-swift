@@ -14,13 +14,13 @@ enum LegacyUserMigration {
     private static let lock = NSLock()
 
     static func run(_ configuration: Configuration, storage: KeyValueStorage, defaults: UserDefaults = .standard) {
-        // A second instance for the same write key must not overwrite newer values of the first one.
+        // Two instances with different write keys must not both get the user.
         lock.lock()
         defer { lock.unlock() }
 
         if let user = LegacyUser.unclaimed(in: defaults), user.writeKey == nil || user.writeKey == configuration.writeKey {
             if anonymousId(in: storage) == nil {
-                copy(user, to: storage, logger: configuration.logger)
+                copy(user, to: storage, configuration: configuration)
             }
             // Written last and outside the new store, so a stop midway runs this again, and a store cleanup does not.
             defaults.set(configuration.writeKey, forKey: claimedByKey)
@@ -35,9 +35,9 @@ enum LegacyUserMigration {
         storage.read(key: Constants.storageKeys.anonymousId)
     }
 
-    private static func copy(_ user: LegacyUser, to storage: KeyValueStorage, logger: Logger) {
+    private static func copy(_ user: LegacyUser, to storage: KeyValueStorage, configuration: Configuration) {
         guard !user.optedOut else {
-            logger.info(log: "LegacyUserMigration: The user of the legacy SDK opted out, so the user does not move.")
+            configuration.logger.info(log: "LegacyUserMigration: The user of the legacy SDK opted out, so the user does not move.")
             return
         }
         if let userId = user.userId {
@@ -52,10 +52,10 @@ enum LegacyUserMigration {
             storage.write(value: user.appBuild.flatMap { Int($0) } ?? 0, key: Constants.storageKeys.appBuild)
         }
         // Last, because an anonymous ID marks the store as used.
-        if let anonymousId = user.anonymousId {
+        if let anonymousId = user.anonymousId, configuration.collectDeviceId || anonymousId != DeviceInfoPlugin.deviceId {
             storage.write(value: anonymousId, key: Constants.storageKeys.anonymousId)
         }
-        logger.info(log: "LegacyUserMigration: The user of the legacy SDK moved to this SDK.")
+        configuration.logger.info(log: "LegacyUserMigration: The user of the legacy SDK moved to this SDK.")
     }
 }
 
@@ -70,11 +70,19 @@ private struct LegacyUser {
     var optedOut: Bool
     var writeKey: String?
     var savedAt: Int
+    var hasUndatedOptOut: Bool
 
     /// An app can hold the data of both legacy lines, when it moved from one to the other.
     static func unclaimed(in defaults: UserDefaults) -> LegacyUser? {
         guard defaults.object(forKey: LegacyUserMigration.claimedByKey) == nil else { return nil }
-        return [fromV1(defaults), fromV2(defaults)].compactMap { $0 }.max { $0.savedAt < $1.savedAt }
+        let users = [fromV1(defaults), fromV2(defaults)].compactMap { $0 }
+        guard let newest = users.max(by: { $0.savedAt < $1.savedAt }) else { return nil }
+        // An opt-out without a time can be newer than the newest user.
+        return users.first { $0.hasUndatedOptOut && $0.canShareWriteKey(with: newest) } ?? newest
+    }
+
+    private func canShareWriteKey(with other: LegacyUser) -> Bool {
+        writeKey == nil || other.writeKey == nil || writeKey == other.writeKey
     }
 
     /// The 1.x line kept each value in the user defaults and in a plist, and read the plist only for a missing value.
@@ -96,6 +104,7 @@ private struct LegacyUser {
         if let userId, traits["id"] as? String == userId {
             traits["id"] = nil
         }
+        let optedOut = read("rl_opt_status") as? Bool ?? false
         let source = (read("rl_server_config") as? String)?.toDictionary?["source"] as? [String: Any]
 
         return LegacyUser(
@@ -105,19 +114,22 @@ private struct LegacyUser {
             // Versions before 1.7 stored the app version in the second key.
             appVersion: (read("rl_application_version_key") ?? read("rl_application_info_key")) as? String,
             appBuild: read("rl_application_build_key") as? String,
-            optedOut: read("rl_opt_status") as? Bool ?? false,
+            optedOut: optedOut,
             writeKey: source?["writeKey"] as? String,
-            savedAt: latestTime(of: ["rl_server_last_updated", "rl_opt_in_time", "rl_opt_out_time"], read: read)
+            // An opt-out can be newer than the last source config, for example when the device is offline.
+            savedAt: ["rl_server_last_updated", "rl_opt_in_time", "rl_opt_out_time"].compactMap { read($0) as? Int }.max() ?? 0,
+            hasUndatedOptOut: optedOut && read("rl_opt_out_time") == nil
         )
     }
 
     /// The 2.x line used the device ID as the anonymous ID, and did not store it.
     private static func fromV2(_ defaults: UserDefaults) -> LegacyUser? {
-        let markers = ["rs_application_version_key", "rs_server_last_updated", "rs_user_id"]
+        let markers = ["rs_application_version_key", "rs_server_last_updated", "rs_user_id", "rs_opt_status"]
         guard markers.contains(where: { defaults.object(forKey: $0) != nil }) else { return nil }
         let traits = defaults.data(forKey: "rs_traits").flatMap {
             try? NSKeyedUnarchiver.unarchivedObject(ofClasses: archivedTraitClasses, from: $0) as? [String: Any]
         }
+        let optedOut = defaults.bool(forKey: "rs_opt_status")
         let config = defaults.data(forKey: "rs_server_config").flatMap {
             try? PropertyListSerialization.propertyList(from: $0, format: nil) as? [String: Any]
         }
@@ -128,15 +140,12 @@ private struct LegacyUser {
             traits: traits ?? [:],
             appVersion: defaults.string(forKey: "rs_application_version_key"),
             appBuild: defaults.string(forKey: "rs_application_build_key"),
-            optedOut: defaults.bool(forKey: "rs_opt_status"),
+            optedOut: optedOut,
             writeKey: (config?["source"] as? [String: Any])?["writeKey"] as? String,
-            savedAt: latestTime(of: ["rs_server_last_updated", "rs_opt_in_time", "rs_opt_out_time"], read: defaults.object)
+            savedAt: defaults.integer(forKey: "rs_server_last_updated"),
+            // The 2.x line never stored the time of an opt-out.
+            hasUndatedOptOut: optedOut
         )
-    }
-
-    /// An opt-out can be newer than the last source config, for example when the device is offline.
-    private static func latestTime(of keys: [String], read: (String) -> Any?) -> Int {
-        keys.compactMap { read($0) as? Int }.max() ?? 0
     }
 
     private static let archivedTraitClasses: [AnyClass] = [

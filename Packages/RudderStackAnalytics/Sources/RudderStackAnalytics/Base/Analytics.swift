@@ -103,7 +103,7 @@ public class Analytics {
         self.storage = configuration.storage
         self.processEventChannel = AsyncChannel()
 
-        self.userIdentityState = createState(initialState: UserIdentity.initializeState(configuration.storage))
+        self.userIdentityState = createState(initialState: UserIdentity())
         self.sourceConfigState = createState(initialState: SourceConfig.initialState())
 
         self.consentManagementState = createState(initialState: ConsentManagement.initialState(configuration.consentManagement))
@@ -114,6 +114,9 @@ public class Analytics {
             return
         }
         self.storeFree = storeFree
+        // Only the instance that holds the write key may change the stored user.
+        LegacyUserMigration.run(configuration, storage: configuration.storage)
+        self.userIdentityState = createState(initialState: UserIdentity.initializeState(configuration.storage))
         if !storeFree.isComplete {
             // Two instances never write to one store at once.
             self.storage = GatedStorage(storage: configuration.storage, storeFree: storeFree)

@@ -350,8 +350,10 @@ extension MockStorage {
 class MockKeyValueStorage: KeyValueStorage {
     
     private var storage: [String: Any] = [:]
+    private(set) var writtenKeys: [String] = []
     
     func write<T: Codable>(value: T, key: String) {
+        writtenKeys.append(key)
         if isPrimitiveType(value) {
             storage[key] = value
         } else {

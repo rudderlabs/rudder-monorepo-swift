@@ -92,6 +92,80 @@ class LegacyUserMigrationTests {
         #expect(migrate().userId == expected)
     }
 
+    @Test("given a user of both legacy lines who opted out last in 1.x, when the migration runs, then no user moves", arguments: [(300, false), (150, true)])
+    func optOutAfterBothConfigs(optOutTime: Int, moves: Bool) throws {
+        saveV1User(savedAt: 100)
+        try saveV2User(savedAt: 200)
+        legacy.set(true, forKey: "rl_opt_status")
+        legacy.set(optOutTime, forKey: "rl_opt_out_time")
+
+        #expect(migrate().userId == (moves ? "user-2" : ""))
+    }
+
+    @Test("given a version before 1.7, when the migration runs, then the app version moves from its old key")
+    func appVersionBeforeV17() {
+        saveV1User()
+        legacy.removeObject(forKey: "rl_application_version_key")
+        legacy.removeObject(forKey: "rl_application_build_key")
+        legacy.set("1.0", forKey: "rl_application_info_key")
+
+        _ = migrate()
+        #expect(storage.read(key: keys.appVersion) == "1.0")
+    }
+
+    @Test("given a moved user, when the store is cleared later, then the user does not come back for any write key", arguments: [true, false])
+    func clearedStore(hasLegacyWriteKey: Bool) {
+        saveV1User()
+        if !hasLegacyWriteKey { legacy.removeObject(forKey: "rl_server_config") }
+        #expect(migrate().userId == "user-1")
+
+        storage.removeAll()
+        #expect(migrate().userId.isEmpty)
+        #expect(migrate(writeKey: "key-2").userId.isEmpty)
+    }
+
+    @Test("given a moved device ID, when a later launch turns device ID collection off, then only the anonymous ID goes")
+    func deviceIdOnLaterLaunch() throws {
+        try saveV2User()
+        #expect(migrate().anonymousId == DeviceInfoPlugin.deviceId)
+
+        let user = migrate(collectDeviceId: false)
+        #expect(user.anonymousId != DeviceInfoPlugin.deviceId)
+        #expect(user.userId == "user-2")
+        #expect(user.traits["plan"] as? String == "pro")
+    }
+
+    @Test("given a moved user who logged out, when a restart follows an invalid write key, then the user does not come back")
+    func restartAfterInvalidWriteKey() async {
+        let writeKey = "legacy-restart-key"
+        let store = MockStorage()
+        UserDefaults.standard.set("anon-1", forKey: "rl_anonymous_id")
+        UserDefaults.standard.set(#"{"userId":"user-1","plan":"pro"}"#, forKey: "rl_traits")
+        // The write key keeps this user away from the instances of other tests.
+        UserDefaults.standard.set(#"{"source":{"writeKey":"\#(writeKey)"}}"#, forKey: "rl_server_config")
+        defer {
+            ["rl_anonymous_id", "rl_traits", "rl_server_config", LegacyUserMigration.claimedByKey].forEach(UserDefaults.standard.removeObject)
+        }
+        func start() -> Analytics {
+            let configuration = MockProvider.createMockConfiguration(writeKey: writeKey, storage: store)
+            configuration.trackApplicationLifecycleEvents = false
+            return Analytics(configuration: configuration)
+        }
+
+        let first = start()
+        #expect(first.userId == "user-1")
+        first.reset()
+        first.handleInvalidWriteKey()
+        await first.storeClosed.wait()
+
+        let restarted = start()
+        #expect(restarted.userId?.isEmpty != false)
+        #expect(restarted.traits?.isEmpty != false)
+        #expect(restarted.anonymousId != "anon-1")
+        restarted.shutdown()
+        await restarted.storeClosed.wait()
+    }
+
     @Test("given a build that is not a whole number, when the migration runs, then the build is 0", arguments: ["1.2.3", "", "99999999999999999999"])
     func otherBuild(build: String) {
         saveV1User(build: build)
@@ -109,6 +183,7 @@ class LegacyUserMigrationTests {
         #expect(migrate().userId.isEmpty)
 
         legacy.removeObject(forKey: "rl_opt_status")
+        legacy.removeObject(forKey: LegacyUserMigration.claimedByKey)
         storage.write(value: "anon-new", key: keys.anonymousId)
         #expect(migrate() == UserIdentity(anonymousId: "anon-new"))
     }

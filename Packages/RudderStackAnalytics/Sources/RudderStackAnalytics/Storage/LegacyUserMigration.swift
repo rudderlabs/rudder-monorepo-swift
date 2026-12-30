@@ -6,8 +6,10 @@
 import Foundation
 
 // MARK: - LegacyUserMigration
-/// Copies the user of the legacy SDK (`rudder-sdk-ios`) to the store of the write key that the legacy SDK used.
+/// Copies the user of the legacy SDK (`rudder-sdk-ios`) to the store of the write key that the legacy SDK used, once for each app.
 enum LegacyUserMigration {
+
+    static let claimedByKey = "rudder_user_claimed_by"
 
     private static let lock = NSLock()
 
@@ -16,19 +18,28 @@ enum LegacyUserMigration {
         lock.lock()
         defer { lock.unlock() }
 
-        let logger = configuration.logger
-        let storedAnonymousId: String? = storage.read(key: Constants.storageKeys.anonymousId)
-        guard storedAnonymousId == nil, let user = LegacyUser.latest(in: defaults) else { return }
+        if let user = LegacyUser.unclaimed(in: defaults), user.writeKey == nil || user.writeKey == configuration.writeKey {
+            if anonymousId(in: storage) == nil {
+                copy(user, to: storage, logger: configuration.logger)
+            }
+            // Written last and outside the new store, so a stop midway runs this again, and a store cleanup does not.
+            defaults.set(configuration.writeKey, forKey: claimedByKey)
+        }
+        // The 2.x line used the device ID as the anonymous ID. The SDK then creates a new anonymous ID.
+        if !configuration.collectDeviceId, let anonymousId = anonymousId(in: storage), anonymousId == DeviceInfoPlugin.deviceId {
+            storage.remove(key: Constants.storageKeys.anonymousId)
+        }
+    }
 
+    private static func anonymousId(in storage: KeyValueStorage) -> String? {
+        storage.read(key: Constants.storageKeys.anonymousId)
+    }
+
+    private static func copy(_ user: LegacyUser, to storage: KeyValueStorage, logger: Logger) {
         guard !user.optedOut else {
             logger.info(log: "LegacyUserMigration: The user of the legacy SDK opted out, so the user does not move.")
             return
         }
-        guard user.writeKey == nil || user.writeKey == configuration.writeKey else {
-            logger.info(log: "LegacyUserMigration: The legacy SDK used a different write key, so its user does not move to this one.")
-            return
-        }
-
         if let userId = user.userId {
             storage.write(value: userId, key: Constants.storageKeys.userId)
         }
@@ -40,8 +51,8 @@ enum LegacyUserMigration {
             // This SDK also reads a build that is not a whole number as 0.
             storage.write(value: user.appBuild.flatMap { Int($0) } ?? 0, key: Constants.storageKeys.appBuild)
         }
-        // Last, because it marks the migration as done. Without device ID collection, the anonymous ID must not be the device ID.
-        if let anonymousId = user.anonymousId, configuration.collectDeviceId || anonymousId != DeviceInfoPlugin.deviceId {
+        // Last, because an anonymous ID marks the store as used.
+        if let anonymousId = user.anonymousId {
             storage.write(value: anonymousId, key: Constants.storageKeys.anonymousId)
         }
         logger.info(log: "LegacyUserMigration: The user of the legacy SDK moved to this SDK.")
@@ -61,8 +72,9 @@ private struct LegacyUser {
     var savedAt: Int
 
     /// An app can hold the data of both legacy lines, when it moved from one to the other.
-    static func latest(in defaults: UserDefaults) -> LegacyUser? {
-        [fromV1(defaults), fromV2(defaults)].compactMap { $0 }.max { $0.savedAt < $1.savedAt }
+    static func unclaimed(in defaults: UserDefaults) -> LegacyUser? {
+        guard defaults.object(forKey: LegacyUserMigration.claimedByKey) == nil else { return nil }
+        return [fromV1(defaults), fromV2(defaults)].compactMap { $0 }.max { $0.savedAt < $1.savedAt }
     }
 
     /// The 1.x line kept each value in the user defaults and in a plist, and read the plist only for a missing value.
@@ -90,11 +102,12 @@ private struct LegacyUser {
             anonymousId: anonymousId,
             userId: userId,
             traits: traits,
-            appVersion: read("rl_application_version_key") as? String,
+            // Versions before 1.7 stored the app version in the second key.
+            appVersion: (read("rl_application_version_key") ?? read("rl_application_info_key")) as? String,
             appBuild: read("rl_application_build_key") as? String,
             optedOut: read("rl_opt_status") as? Bool ?? false,
             writeKey: source?["writeKey"] as? String,
-            savedAt: read("rl_server_last_updated") as? Int ?? 0
+            savedAt: latestTime(of: ["rl_server_last_updated", "rl_opt_in_time", "rl_opt_out_time"], read: read)
         )
     }
 
@@ -117,8 +130,13 @@ private struct LegacyUser {
             appBuild: defaults.string(forKey: "rs_application_build_key"),
             optedOut: defaults.bool(forKey: "rs_opt_status"),
             writeKey: (config?["source"] as? [String: Any])?["writeKey"] as? String,
-            savedAt: defaults.integer(forKey: "rs_server_last_updated")
+            savedAt: latestTime(of: ["rs_server_last_updated", "rs_opt_in_time", "rs_opt_out_time"], read: defaults.object)
         )
+    }
+
+    /// An opt-out can be newer than the last source config, for example when the device is offline.
+    private static func latestTime(of keys: [String], read: (String) -> Any?) -> Int {
+        keys.compactMap { read($0) as? Int }.max() ?? 0
     }
 
     private static let archivedTraitClasses: [AnyClass] = [
